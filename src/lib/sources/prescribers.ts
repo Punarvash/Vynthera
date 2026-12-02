@@ -74,7 +74,7 @@ export function cmsFilter(q: URLSearchParams, field: string, values: string[]): 
  */
 export async function topPrescribers(
   apiUrl: string,
-  params: { generics: string[]; state?: string; city?: string; types?: string[] },
+  params: { generics: string[]; state?: string; states?: string[]; city?: string; types?: string[] },
   size = 100,
 ): Promise<RawPrescriberRow[]> {
   // Shared across server instances: data.cms.gov rate-limits bursts and these sorted queries take seconds.
@@ -82,7 +82,8 @@ export async function topPrescribers(
   cacheLife("weeks");
   const q = new URLSearchParams({ size: String(size), sort: "-Tot_Clms" });
   cmsFilter(q, "Gnrc_Name", params.generics);
-  if (params.state) q.set("filter[Prscrbr_State_Abrvtn]", params.state);
+  if (params.states?.length) cmsFilter(q, "Prscrbr_State_Abrvtn", params.states);
+  else if (params.state) q.set("filter[Prscrbr_State_Abrvtn]", params.state);
   if (params.city) q.set("filter[Prscrbr_City]", params.city.toUpperCase());
   cmsFilter(q, "Prscrbr_Type", params.types ?? []);
   return getJson<RawPrescriberRow[]>(SOURCE, `${apiUrl}?${q}`, { timeoutMs: 45000 });

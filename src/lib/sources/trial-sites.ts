@@ -1,5 +1,6 @@
 import { cacheLife } from "next/cache";
 import { getJson } from "../http";
+import { milesBetween } from "../geo";
 
 // ClinicalTrials.gov API v2: recruiting studies and the investigators and contacts at each site.
 const BASE = "https://clinicaltrials.gov/api/v2/studies";
@@ -19,7 +20,16 @@ interface RawStudy {
     contactsLocationsModule?: {
       centralContacts?: RawContact[];
       overallOfficials?: { name?: string; affiliation?: string; role?: string }[];
-      locations?: { facility?: string; status?: string; city?: string; state?: string; zip?: string; country?: string; contacts?: RawContact[] }[];
+      locations?: {
+        facility?: string;
+        status?: string;
+        city?: string;
+        state?: string;
+        zip?: string;
+        country?: string;
+        contacts?: RawContact[];
+        geoPoint?: { lat?: number; lon?: number };
+      }[];
     };
   };
 }
@@ -34,6 +44,8 @@ export interface TrialSite {
   status: string;
   /** Site investigators and contacts as published on the study record. */
   people: { name: string; role: string; phone?: string; email?: string }[];
+  /** Miles from the patient's ZIP code, when searching by distance. */
+  distanceMi?: number;
 }
 
 const STATES: Record<string, string> = {
@@ -55,19 +67,28 @@ function role(r?: string): string {
 }
 
 /** Recruiting US study sites for a drug and/or condition, in a state when given (closest match first). */
-export async function trialSites(params: { drug?: string; condition?: string; state?: string; city?: string }): Promise<TrialSite[]> {
+export async function trialSites(params: {
+  drug?: string;
+  condition?: string;
+  state?: string;
+  city?: string;
+  /** Distance search: sites within `miles` of this point, nearest first. */
+  near?: { lat: number; lon: number; miles: number };
+}): Promise<TrialSite[]> {
   "use cache";
   cacheLife("days");
   const q = new URLSearchParams({
     "filter.overallStatus": "RECRUITING,NOT_YET_RECRUITING,ENROLLING_BY_INVITATION",
     pageSize: "40",
     fields: "NCTId,BriefTitle,OverallStatus,ContactsLocationsModule",
-    "query.locn": params.state ? (stateName(params.state) ?? params.state) : "United States",
   });
+  if (params.near) q.set("filter.geo", `distance(${params.near.lat},${params.near.lon},${params.near.miles}mi)`);
+  else q.set("query.locn", params.state ? (stateName(params.state) ?? params.state) : "United States");
   if (params.condition) q.set("query.cond", params.condition);
   if (params.drug) q.set("query.intr", params.drug);
   const data = await getJson<{ studies?: RawStudy[] }>(SOURCE, `${BASE}?${q}`);
-  const wantState = params.state ? stateName(params.state) : undefined;
+  // With a distance search the sites are filtered by distance instead of by state.
+  const wantState = params.state && !params.near ? stateName(params.state) : undefined;
   const sites: TrialSite[] = [];
   for (const s of data.studies ?? []) {
     const p = s.protocolSection;
@@ -80,6 +101,13 @@ export async function trialSites(params: { drug?: string; condition?: string; st
       if (wantState && loc.state !== wantState) continue;
       // Sites that finished or withdrew from a still-recruiting study cannot take new patients.
       if (loc.status && !/^(RECRUITING|NOT_YET_RECRUITING|ENROLLING_BY_INVITATION|AVAILABLE)$/.test(loc.status)) continue;
+      let distanceMi: number | undefined;
+      if (params.near) {
+        const g = loc.geoPoint;
+        if (typeof g?.lat !== "number" || typeof g?.lon !== "number") continue;
+        distanceMi = Math.round(milesBetween(params.near, { lat: g.lat, lon: g.lon }) * 10) / 10;
+        if (distanceMi > params.near.miles) continue;
+      }
       const people = (loc.contacts ?? []).map((c) => ({ name: c.name ?? "", role: role(c.role), phone: c.phone, email: c.email }));
       sites.push({
         nctId,
@@ -90,9 +118,11 @@ export async function trialSites(params: { drug?: string; condition?: string; st
         state: loc.state ?? "",
         status: (loc.status ?? p?.statusModule?.overallStatus ?? "").toLowerCase().replace(/_/g, " "),
         people: (people.length ? people : [...officials, ...central]).filter((x) => x.name).slice(0, 4),
+        distanceMi,
       });
     }
   }
+  if (params.near) return sites.sort((a, b) => (a.distanceMi ?? 0) - (b.distanceMi ?? 0)).slice(0, 20);
   const city = params.city?.toLowerCase();
   return sites.sort((a, b) => Number(b.city.toLowerCase() === city) - Number(a.city.toLowerCase() === city)).slice(0, 20);
 }

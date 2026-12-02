@@ -17,6 +17,7 @@ import {
 } from "@/lib/specialists";
 import type { TrialSite } from "@/lib/sources/trial-sites";
 import { titleCase } from "@/lib/text";
+import { DEFAULT_RADIUS, RADII } from "@/lib/geo";
 
 function formatPhone(p?: string): string | undefined {
   const d = p?.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
@@ -26,7 +27,7 @@ function formatPhone(p?: string): string | undefined {
 function FilterForm({ drug, condition, filters }: { drug: string; condition?: string; filters: SpecialistFilters }) {
   const field = "w-full rounded-lg border border-[#b7c2d1] bg-surface shadow-[inset_0_1px_2px_rgba(31,36,44,0.04)] transition focus:ring-4 focus:ring-sky/30 focus-visible:outline-none px-3 py-2 focus:border-gold";
   return (
-    <form method="get" action={`/drug/${encodeURIComponent(drug)}`} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[7rem_7rem_1fr_1fr_auto] lg:items-end">
+    <form method="get" action={`/drug/${encodeURIComponent(drug)}`} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[7rem_7.5rem_7rem_1fr_1fr_auto] lg:items-end">
       <input type="hidden" name="tab" value="specialists" />
       {condition && <input type="hidden" name="condition" value={condition} />}
       <div>
@@ -34,6 +35,18 @@ function FilterForm({ drug, condition, filters }: { drug: string; condition?: st
           ZIP code
         </label>
         <input id="sp-zip" name="zip" inputMode="numeric" maxLength={5} autoComplete="postal-code" defaultValue={filters.zip ?? ""} placeholder="77070" className={field} />
+      </div>
+      <div>
+        <label htmlFor="sp-radius" className="mb-1 block font-semibold">
+          Within
+        </label>
+        <select id="sp-radius" name="radius" defaultValue={String(filters.radius ?? DEFAULT_RADIUS)} className={field}>
+          {RADII.map((r) => (
+            <option key={r} value={r}>
+              {r} miles
+            </option>
+          ))}
+        </select>
       </div>
       <div>
         <label htmlFor="sp-state" className="mb-1 block font-semibold">
@@ -105,7 +118,10 @@ function SpecialistCard({ s, what, year }: { s: Specialist; what: string; year?:
             {name}
             {p?.credential ? `, ${p.credential}` : ""}
           </h4>
-          <p className="text-muted">{p?.specialty ?? e?.type ?? a?.type}</p>
+          <p className="text-muted">
+            {p?.specialty ?? e?.type ?? a?.type}
+            {s.distanceMi !== undefined && <span className="ml-2 font-semibold text-gold-text">{s.distanceMi} mi away</span>}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {phone && (
@@ -205,6 +221,7 @@ function TrialList({ sites }: { sites: TrialSite[] }) {
           <p className="text-muted">
             {[t.city, t.state].filter(Boolean).join(", ")}
             {t.status ? ` · ${t.status}` : ""}
+            {t.distanceMi !== undefined && <span className="font-semibold text-gold-text"> · {t.distanceMi} mi away</span>}
           </p>
           <p className="mt-1">
             <SourceLink href={t.url}>{t.title}</SourceLink> <span className="text-sm text-muted">({t.nctId})</span>
@@ -254,7 +271,7 @@ async function ConditionSection({ ctx }: { ctx: SpecialistContext }) {
         year={ctx.dataYear}
         empty={
           ctx.specialties.length
-            ? `No ${ctx.specialties.join(" or ")} clinicians with Medicare prescribing records for these drugs were found in ${ctx.where}. Try a nearby city, the whole state, or another specialty.`
+            ? `No ${ctx.specialties.join(" or ")} clinicians with Medicare prescribing records for these drugs were found ${ctx.where}. Try a nearby city, the whole state, or another specialty.`
             : "Choose a specialty above to find clinicians who treat this condition."
         }
       />
@@ -272,7 +289,7 @@ async function DrugSection({ ctx }: { ctx: SpecialistContext }) {
         items={r.items}
         what="Prescribed"
         year={ctx.dataYear}
-        empty={`No Medicare prescribing records for ${ctx.drug} in ${ctx.where}. Drugs given in clinics, or rarely prescribed in Medicare, may not appear here${ctx.partBCodes.length ? "; see the clinic list below" : ""}.`}
+        empty={`No Medicare prescribing records for ${ctx.drug} ${ctx.where}. Drugs given in clinics, or rarely prescribed in Medicare, may not appear here${ctx.partBCodes.length ? "; see the clinic list below" : ""}.`}
       />
     </>
   );
@@ -283,7 +300,8 @@ async function ClinicSection({ ctx }: { ctx: SpecialistContext }) {
   return (
     <>
       <SourceProblems problems={r.problems} />
-      <SpecialistList items={r.items} what="Gave" year={ctx.partBYear} empty={`No Medicare Part B records for giving ${ctx.drug} in ${ctx.where}.`} />
+      {r.note && <p className="mb-3 rounded-lg border border-line bg-cream px-4 py-3 text-[0.95rem]">{r.note}</p>}
+      <SpecialistList items={r.items} what="Gave" year={ctx.partBYear} empty={`No Medicare Part B records for giving ${ctx.drug} ${ctx.where}.`} />
     </>
   );
 }
@@ -293,7 +311,7 @@ async function TrialSection({ ctx }: { ctx: SpecialistContext }) {
   return (
     <>
       <SourceProblems problems={r.problems} />
-      {r.items.length ? <TrialList sites={r.items} /> : <p className="text-muted">No recruiting study sites were found{ctx.filters.state ? ` in ${ctx.filters.state}` : ""}.</p>}
+      {r.items.length ? <TrialList sites={r.items} /> : <p className="text-muted">No recruiting study sites were found{ctx.origin ? ` ${ctx.where}` : ctx.filters.state ? ` in ${ctx.filters.state}` : ""}.</p>}
     </>
   );
 }
@@ -328,7 +346,7 @@ export async function SpecialistsTab({ drug, condition, filters }: { drug: strin
           {condition ? (
             <>
               <p className="mb-3 text-muted">
-                {ctx.specialties.length ? `${ctx.specialties.join(", ")} clinicians` : "Clinicians"} in {ctx.where} who most often prescribe drugs used for {condition}
+                {ctx.specialties.length ? `${ctx.specialties.join(", ")} clinicians` : "Clinicians"} {ctx.where} who most often prescribe drugs used for {condition}
                 {ctx.conditionDrugs.length ? ` (${ctx.conditionDrugs.slice(0, 6).join(", ")})` : ""}.
               </p>
               <Suspense fallback={<LoadingBlock label={LOADING} lines={4} />}>
@@ -349,7 +367,7 @@ export async function SpecialistsTab({ drug, condition, filters }: { drug: strin
               Experienced with {ctx.drug}
             </span>
           </SectionHeading>
-          <p className="mb-3 text-muted">Clinicians in {ctx.where} who prescribe {ctx.drug} most often to Medicare patients.</p>
+          <p className="mb-3 text-muted">Clinicians {ctx.where} who prescribe {ctx.drug} most often to Medicare patients.</p>
           <Suspense fallback={<LoadingBlock label={LOADING} lines={4} />}>
             <DrugSection ctx={ctx} />
           </Suspense>
@@ -365,7 +383,7 @@ export async function SpecialistsTab({ drug, condition, filters }: { drug: strin
                 Gives {ctx.drug} in the clinic
               </span>
             </SectionHeading>
-            <p className="mb-3 text-muted">Clinicians in {ctx.where} who gave {ctx.drug} to the most Medicare patients (infusions and injections, Medicare Part B).</p>
+            <p className="mb-3 text-muted">Clinicians {ctx.where} who gave {ctx.drug} to the most Medicare patients (infusions and injections, Medicare Part B).</p>
             <Suspense fallback={<LoadingBlock label={LOADING} lines={3} />}>
               <ClinicSection ctx={ctx} />
             </Suspense>

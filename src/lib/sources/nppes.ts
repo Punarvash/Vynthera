@@ -33,6 +33,8 @@ export interface Provider {
   address?: string;
   city?: string;
   state?: string;
+  /** 5-digit ZIP of the practice location, for distance search. */
+  zip?: string;
   phone?: string;
   fax?: string;
   /** Secure Direct messaging address (for clinician-to-clinician messages), when the provider lists one. */
@@ -63,6 +65,7 @@ export function toProvider(r: RawResult): Provider | null {
     address: loc ? [loc.address_1, loc.address_2].filter(Boolean).map((s) => titleCase(s as string)).join(", ") : undefined,
     city: loc?.city ? `${titleCase(loc.city)}, ${loc.state ?? ""} ${formatZip(loc.postal_code)}`.trim() : undefined,
     state: loc?.state,
+    zip: loc?.postal_code?.slice(0, 5) || undefined,
     phone: loc?.telephone_number,
     fax: loc?.fax_number,
     directAddress: r.endpoints?.find((e) => e.endpointType === "DIRECT" && e.endpoint?.includes("@"))?.endpoint,

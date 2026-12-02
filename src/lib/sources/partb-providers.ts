@@ -58,7 +58,7 @@ export function aggregateAdministrators(rows: RawServiceRow[]): Administrator[] 
 
 export async function topAdministrators(
   apiUrl: string,
-  params: { hcpcs: string[]; state?: string; city?: string; types?: string[] },
+  params: { hcpcs: string[]; state?: string; states?: string[]; city?: string; types?: string[] },
   size = 100,
 ): Promise<RawServiceRow[]> {
   // Shared across server instances: data.cms.gov rate-limits bursts and these sorted queries take seconds.
@@ -66,7 +66,8 @@ export async function topAdministrators(
   cacheLife("weeks");
   const q = new URLSearchParams({ size: String(size), sort: "-Tot_Benes" });
   cmsFilter(q, "HCPCS_Cd", params.hcpcs);
-  if (params.state) q.set("filter[Rndrng_Prvdr_State_Abrvtn]", params.state);
+  if (params.states?.length) cmsFilter(q, "Rndrng_Prvdr_State_Abrvtn", params.states);
+  else if (params.state) q.set("filter[Rndrng_Prvdr_State_Abrvtn]", params.state);
   // Part B writes cities in title case ("Providence").
   if (params.city) q.set("filter[Rndrng_Prvdr_City]", params.city.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()));
   cmsFilter(q, "Rndrng_Prvdr_Type", params.types ?? []);

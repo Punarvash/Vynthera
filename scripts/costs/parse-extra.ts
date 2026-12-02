@@ -310,3 +310,24 @@ export class TopPrescribers {
     return { year, sourceUrl, people, drugs };
   }
 }
+
+/**
+ * Census ZCTA Gazetteer rows (tab-separated: GEOID, ALAND, AWATER, ALAND_SQMI, AWATER_SQMI, INTPTLAT, INTPTLONG) to
+ * ZIP -> [latitude, longitude], rounded to 3 decimals (about 100 m), for distance search.
+ */
+export function parseZctaGazetteer(lines: string[]): Record<string, [number, number]> {
+  const header = (lines[0] ?? "").split("\t").map((h) => h.trim().toUpperCase());
+  const zipCol = header.indexOf("GEOID");
+  const latCol = header.indexOf("INTPTLAT");
+  const lonCol = header.indexOf("INTPTLONG");
+  if (zipCol < 0 || latCol < 0 || lonCol < 0) throw new Error(`Unexpected Gazetteer header: ${header.join(",")}`);
+  const out: Record<string, [number, number]> = {};
+  for (const line of lines.slice(1)) {
+    const f = line.split("\t");
+    const zip = f[zipCol]?.trim();
+    const lat = Number(f[latCol]);
+    const lon = Number(f[lonCol]);
+    if (/^\d{5}$/.test(zip ?? "") && Number.isFinite(lat) && Number.isFinite(lon)) out[zip as string] = [Math.round(lat * 1000) / 1000, Math.round(lon * 1000) / 1000];
+  }
+  return out;
+}

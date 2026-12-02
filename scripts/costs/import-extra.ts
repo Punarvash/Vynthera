@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { CostMeta, NegotiatedFile, PartBFile, PartBSpendingFile, PlanCoverageFile, VaFile } from "../../src/lib/cost-data.ts";
 import { collect, csvRecords, download, extract, fetchOk, pipeRecords, zipEntries, zipLines } from "./io.ts";
 import { pickCsv, pickDataset, toIsoDate } from "./parse.ts";
-import { parseNegotiated, parsePartB, parsePartBSpending, parseSharedStrings, parseVaPrices, sheetRows, TopPrescribers } from "./parse-extra.ts";
+import { parseZctaGazetteer, parseNegotiated, parsePartB, parsePartBSpending, parseSharedStrings, parseVaPrices, sheetRows, TopPrescribers } from "./parse-extra.ts";
 import { CostReader, FormularyReader, PlanReader, summarizeCoverage } from "./parse-formulary.ts";
 
 const OUT_DIR = new URL("../../data/costs/", import.meta.url);
@@ -213,4 +213,28 @@ export async function importConditionNames(): Promise<void> {
   await mkdir(new URL("../search/", OUT_DIR), { recursive: true });
   await writeFile(new URL("../search/conditions.json", OUT_DIR), `${JSON.stringify({ source: "NLM Clinical Tables (conditions)", names: [...names].sort() })}\n`);
   console.log(`Search: ${names.size} condition names`);
+}
+
+/** ZIP code centre points (Census ZCTA Gazetteer), for "within N miles" search. Tries the newest year first. */
+export async function importZipCentroids(): Promise<void> {
+  const thisYear = new Date().getFullYear();
+  let lastError: unknown;
+  for (const year of [thisYear, thisYear - 1, thisYear - 2, thisYear - 3]) {
+    const url = `https://www2.census.gov/geo/docs/maps-data/data/gazetteer/${year}_Gazetteer/${year}_Gaz_zcta_national.zip`;
+    try {
+      const zip = await download(url, `zcta-${year}.zip`);
+      const entry = (await zipEntries(zip)).find((e) => /\.txt$/i.test(e));
+      if (!entry) throw new Error("Gazetteer zip has no text file");
+      const centroids = parseZctaGazetteer(await collect(zipLines(zip, entry)));
+      const count = Object.keys(centroids).length;
+      if (count < 30000) throw new Error(`Gazetteer looks wrong: only ${count} ZIP codes`);
+      await mkdir(new URL("../search/", OUT_DIR), { recursive: true });
+      await writeFile(new URL("../search/zip-centroids.json", OUT_DIR), JSON.stringify({ source: url, year, zips: centroids }));
+      console.log(`ZIP centroids: ${count} ZIP codes (${year} Gazetteer)`);
+      return;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("No Census Gazetteer file found");
 }

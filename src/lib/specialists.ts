@@ -9,6 +9,7 @@ import { aggregatePrescribers, topPrescribers, type PrescriberExperience, type R
 import { aggregateAdministrators, topAdministrators, type Administrator, type RawServiceRow } from "./sources/partb-providers";
 import { trialSites, type TrialSite } from "./sources/trial-sites";
 import { placeForZip } from "./sources/zip";
+import { cleanRadius, DEFAULT_RADIUS, milesBetween, neighborStates, widerRadius, zipIn, zipPoint, type Point } from "./geo";
 import type { SourceProblem } from "./types";
 
 /** Prescriber types as CMS writes them, so the specialty filter matches the data exactly. */
@@ -47,6 +48,8 @@ export interface SpecialistFilters {
   state?: string;
   city?: string;
   zip?: string;
+  /** Miles around the ZIP code (10, 25, 50 or 100). */
+  radius?: number;
   specialty?: string;
 }
 
@@ -59,6 +62,7 @@ export function cleanFilters(sp: Record<string, string | string[] | undefined>):
     state: state && US_STATES.includes(state) ? state : undefined,
     city: one(sp.city)?.replace(/[^\p{L} .'-]/gu, "").slice(0, 60) || undefined,
     zip: zip && zip.length === 5 ? zip : undefined,
+    radius: cleanRadius(one(sp.radius)),
     specialty: specialty && SPECIALTIES.includes(specialty) ? specialty : undefined,
   };
 }
@@ -69,6 +73,8 @@ export interface Specialist {
   experience?: PrescriberExperience;
   /** Medicare Part B: the clinician gave the drug in a clinic. */
   administered?: Administrator;
+  /** Miles from the patient's ZIP code, when searching by distance. */
+  distanceMi?: number;
 }
 
 /** What every Specialists section needs: the drug, the place and the matching rules. Quick to build. */
@@ -76,8 +82,11 @@ export interface SpecialistContext {
   drug: string;
   condition?: string;
   filters: SpecialistFilters;
-  /** Where the search runs, e.g. "Houston, TX" or "the United States". */
+  /** Where the search runs, with its preposition: "in Houston, TX", "within 25 miles of 77030 (Houston, TX)", "in the United States". */
   where: string;
+  /** Centre of a distance search (the ZIP code's centre point) and its radius in miles. */
+  origin?: Point;
+  radius?: number;
   /** Specialties that usually treat the condition (or the one chosen). */
   specialties: string[];
   /** CMS generic names of the drug, for Part D. */
@@ -128,6 +137,10 @@ export async function getSpecialistContext(name: string, condition: string | und
     }
   }
 
+  // A ZIP code with a known centre point searches by distance instead of by city.
+  const origin = filters.zip ? await zipPoint(filters.zip) : null;
+  const radius = origin ? (filters.radius ?? DEFAULT_RADIUS) : undefined;
+
   const { partD, meta } = await loadCostFiles();
   const partBFile = await loadPartBLimits();
   // The prescriber data spells some generics differently ("Metformin Hcl" vs "Metformin HCl"); use its spelling.
@@ -146,8 +159,12 @@ export async function getSpecialistContext(name: string, condition: string | und
   return {
     drug,
     condition,
-    filters: { ...filters, state, city },
-    where: state ? [city, state].filter(Boolean).join(", ") : "the United States",
+    filters: { ...filters, state, city: origin ? undefined : city, radius },
+    where: origin && radius
+      ? `within ${radius} miles of ${filters.zip}${city ? ` (${[city, state].filter(Boolean).join(", ")})` : ""}`
+      : `in ${state ? [city, state].filter(Boolean).join(", ") : "the United States"}`,
+    origin: origin ?? undefined,
+    radius,
     specialties,
     drugGenerics: asPrescribed(cmsGenericNames(partD.rows, drug)).slice(0, 4),
     conditionDrugs,
@@ -165,6 +182,42 @@ async function withProviders<T extends { npi: string }>(list: T[], problems: Sou
   const found = await inBatches(list, 5, (r) => attempt("NPI Registry", problems, null, () => providerByNpi(r.npi)));
   return list.map((row, i) => ({ row, provider: found[i] }));
 }
+
+/** States a search covers: the patient's state, plus its neighbours when a wide radius can cross a border. */
+export function searchStates(state: string, radius: number | undefined): string[] {
+  return radius && radius >= 50 ? [state, ...neighborStates(state)] : [state];
+}
+
+/**
+ * Keeps clinicians within the radius of the patient's ZIP code (distance from their NPI Registry ZIP), in their
+ * original order (most experienced first). When fewer than 5 are that close, it widens to the next radius.
+ */
+export async function nearby<T extends { provider: Provider | null }>(
+  list: T[],
+  origin: Point,
+  radius: number,
+  min = 5,
+): Promise<{ items: (T & { distanceMi: number })[]; radius: number }> {
+  const withDistance: (T & { distanceMi: number })[] = [];
+  for (const x of list) {
+    const p = await zipPoint(x.provider?.zip ?? zipIn(x.provider?.city));
+    if (p) withDistance.push({ ...x, distanceMi: Math.round(milesBetween(origin, p) * 10) / 10 });
+  }
+  let r = radius;
+  let items = withDistance.filter((x) => x.distanceMi <= r);
+  while (items.length < min && widerRadius(r)) {
+    r = widerRadius(r) as number;
+    items = withDistance.filter((x) => x.distanceMi <= r);
+  }
+  return { items, radius: r };
+}
+
+function widenedNote(ctx: SpecialistContext, used: number): string | undefined {
+  return ctx.radius && used > ctx.radius ? `Few clinicians within ${ctx.radius} miles, so this list reaches ${used} miles.` : undefined;
+}
+
+/** How many of the most experienced clinicians to look up, so enough remain after the distance filter. */
+const NEARBY_CANDIDATES = 45;
 
 /**
  * Prescribers from the weekly nationwide index (data/costs/prescribers-top.json): the most experienced prescribers
@@ -210,6 +263,15 @@ async function registryFallback(ctx: SpecialistContext, problems: SourceProblem[
   const lists = await Promise.all(
     ctx.specialties.map((t) => attempt("NPI Registry", problems, [] as Provider[], () => searchProviders({ specialty: nppesTaxonomy(t), state, city }))),
   );
+  if (ctx.origin && ctx.radius) {
+    // Nearest first: the registry has no experience ranking to keep.
+    const near = await nearby(lists.flat().map((provider) => ({ provider })), ctx.origin, ctx.radius);
+    const seen = new Set<string>();
+    return near.items
+      .sort((a, b) => a.distanceMi - b.distanceMi)
+      .filter((x) => (x.provider && !seen.has(x.provider.npi) ? (seen.add(x.provider.npi), true) : false))
+      .slice(0, MAX_SHOWN);
+  }
   const out: Specialist[] = [];
   const seen = new Set<string>();
   for (let i = 0; out.length < MAX_SHOWN && lists.some((l) => i < l.length); i++) {
@@ -258,13 +320,19 @@ export async function conditionExperts(ctx: SpecialistContext): Promise<SectionR
     if (top.length) return { items: (await withProviders(top, problems)).map(({ row, provider }) => ({ experience: row, provider })), problems };
   }
   if (!ctx.apiUrl) return { items: [], problems };
-  const { rows, failed } = await livePrescribers(ctx, { generics: ctx.conditionDrugs, state, city, types: ctx.specialties }, 200, problems);
+  const states = state && ctx.origin ? searchStates(state, ctx.radius) : undefined;
+  const { rows, failed } = await livePrescribers(ctx, { generics: ctx.conditionDrugs, state, states, city, types: ctx.specialties }, ctx.origin ? 300 : 200, problems);
   if (failed) {
     const items = await registryFallback(ctx, problems);
     if (items.length) {
       // The registry list replaces the Medicare one, so the Medicare error is explained by the note instead.
-      return { items, problems: problems.filter((p) => p.source !== "CMS Part D Prescribers"), note: `${CMS_BUSY}: ${ctx.specialties.join(", ")} clinicians in ${ctx.where}, without prescription counts. Try again in a few minutes for the ranked list.` };
+      return { items, problems: problems.filter((p) => p.source !== "CMS Part D Prescribers"), note: `${CMS_BUSY}: ${ctx.specialties.join(", ")} clinicians ${ctx.where}, without prescription counts. Try again in a few minutes for the ranked list.` };
     }
+  }
+  if (ctx.origin && ctx.radius) {
+    const candidates = (await withProviders(aggregatePrescribers(rows).slice(0, NEARBY_CANDIDATES), problems)).map(({ row, provider }) => ({ experience: row, provider }));
+    const near = await nearby(candidates, ctx.origin, ctx.radius);
+    return { items: near.items.slice(0, MAX_SHOWN), problems, note: widenedNote(ctx, near.radius) };
   }
   const top = aggregatePrescribers(rows).slice(0, MAX_SHOWN);
   return { items: (await withProviders(top, problems)).map(({ row, provider }) => ({ experience: row, provider })), problems };
@@ -285,16 +353,21 @@ export async function drugExperts(ctx: SpecialistContext): Promise<SectionResult
     if (top.length) return { items: (await withProviders(top, problems)).map(({ row, provider }) => ({ experience: row, provider })), problems };
   }
   if (!ctx.apiUrl) return { items: [], problems };
-  const { rows, failed } = await livePrescribers(ctx, { generics: ctx.drugGenerics, state, city, types: specialty ? [specialty] : undefined }, 100, problems);
+  const states = state && ctx.origin ? searchStates(state, ctx.radius) : undefined;
+  const { rows, failed } = await livePrescribers(ctx, { generics: ctx.drugGenerics, state, states, city, types: specialty ? [specialty] : undefined }, ctx.origin ? 300 : 100, problems);
   if (failed && specialty) {
     const items = await registryFallback(ctx, problems);
     if (items.length) {
-      return { items, problems: problems.filter((p) => p.source !== "CMS Part D Prescribers"), note: `${CMS_BUSY}: ${specialty} clinicians in ${ctx.where}, without prescription counts. Try again in a few minutes for the ranked list.` };
+      return { items, problems: problems.filter((p) => p.source !== "CMS Part D Prescribers"), note: `${CMS_BUSY}: ${specialty} clinicians ${ctx.where}, without prescription counts. Try again in a few minutes for the ranked list.` };
     }
   }
-  const top = aggregatePrescribers(rows)
-    .filter((p) => specialty || !NOT_FOR_REFERRAL.test(p.type))
-    .slice(0, MAX_SHOWN);
+  const ranked = aggregatePrescribers(rows).filter((p) => specialty || !NOT_FOR_REFERRAL.test(p.type));
+  if (ctx.origin && ctx.radius) {
+    const candidates = (await withProviders(ranked.slice(0, NEARBY_CANDIDATES), problems)).map(({ row, provider }) => ({ experience: row, provider }));
+    const near = await nearby(candidates, ctx.origin, ctx.radius);
+    return { items: near.items.slice(0, MAX_SHOWN), problems, note: widenedNote(ctx, near.radius) };
+  }
+  const top = ranked.slice(0, MAX_SHOWN);
   return { items: (await withProviders(top, problems)).map(({ row, provider }) => ({ experience: row, provider })), problems };
 }
 
@@ -303,9 +376,15 @@ export async function clinicAdministrators(ctx: SpecialistContext): Promise<Sect
   const problems: SourceProblem[] = [];
   if (!ctx.partBApi || ctx.partBCodes.length === 0) return { items: [], problems };
   const { state, city, specialty } = ctx.filters;
+  const states = state && ctx.origin ? searchStates(state, ctx.radius) : undefined;
   const rows = await attempt("CMS Physician & Other Practitioners", problems, [] as RawServiceRow[], () =>
-    topAdministrators(ctx.partBApi as string, { hcpcs: ctx.partBCodes, state, city, types: specialty ? [specialty] : undefined }, 100),
+    topAdministrators(ctx.partBApi as string, { hcpcs: ctx.partBCodes, state, states, city, types: specialty ? [specialty] : undefined }, ctx.origin ? 300 : 100),
   );
+  if (ctx.origin && ctx.radius) {
+    const candidates = (await withProviders(aggregateAdministrators(rows).slice(0, NEARBY_CANDIDATES), problems)).map(({ row, provider }) => ({ administered: row, provider }));
+    const near = await nearby(candidates, ctx.origin, ctx.radius);
+    return { items: near.items.slice(0, MAX_SHOWN), problems, note: widenedNote(ctx, near.radius) };
+  }
   const top = aggregateAdministrators(rows).slice(0, MAX_SHOWN);
   return { items: (await withProviders(top, problems)).map(({ row, provider }) => ({ administered: row, provider })), problems };
 }
@@ -313,6 +392,8 @@ export async function clinicAdministrators(ctx: SpecialistContext): Promise<Sect
 export async function trialInvestigators(ctx: SpecialistContext): Promise<SectionResult<TrialSite>> {
   const problems: SourceProblem[] = [];
   const { state, city } = ctx.filters;
-  const items = await attempt("ClinicalTrials.gov", problems, [] as TrialSite[], () => trialSites({ drug: ctx.drug, condition: ctx.condition, state, city }));
+  const items = await attempt("ClinicalTrials.gov", problems, [] as TrialSite[], () =>
+    trialSites({ drug: ctx.drug, condition: ctx.condition, state, city, near: ctx.origin && ctx.radius ? { ...ctx.origin, miles: ctx.radius } : undefined }),
+  );
   return { items, problems };
 }
