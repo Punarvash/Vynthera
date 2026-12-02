@@ -97,3 +97,16 @@ describe("time limit for optional sources", () => {
     expect(await withDeadline(Promise.reject(new Error("down")), 50, "fallback")).toBe("fallback");
   });
 });
+
+describe("approval across all labels", () => {
+  it("finds a use on the prescription label that the over-the-counter label leaves out", async () => {
+    const { assessAcrossLabels } = await import("../label-status");
+    const otc = { ...label, setId: "otc", applicationNumbers: ["NDA022032"], manufacturer: "OTC Co", indications: "Treats frequent heartburn (occurs 2 or more days a week)." };
+    const rx = { ...label, setId: "rx", applicationNumbers: ["ANDA078878"], manufacturer: "Rx Co", indications: "Omeprazole is indicated for treatment of active duodenal ulcer and symptomatic gastroesophageal reflux disease (GERD) in adults." };
+    const r = assessAcrossLabels([otc, rx], "gastroesophageal reflux disease");
+    expect(r.status.kind).toBe("approved");
+    expect(r.label?.manufacturer).toBe("Rx Co");
+    expect(assessAcrossLabels([otc, rx], "psoriasis").status.kind).toBe("off-label");
+    expect(assessAcrossLabels([], "psoriasis").status.kind).toBe("no-label");
+  });
+});

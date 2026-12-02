@@ -4,11 +4,11 @@ import { describeError, withDeadline } from "./http";
 const EUROPE_PMC_BUDGET_MS = 10_000;
 import { classifyFunding, fundingFromStatement } from "./funding";
 import { assessGrade, countsFromStudies, uncertaintyStatement, verdict } from "./grade";
-import { assessLabelStatus } from "./label-status";
+import { assessAcrossLabels, assessLabelStatus, labelsByAuthority } from "./label-status";
 import { compareDesign } from "./design";
 import { assessDirections, indicationQuote } from "./ai-assess";
 import { isAboutDrug } from "./study-features";
-import { baseDrugName, getLabel } from "./sources/openfda";
+import { baseDrugName, getLabel, getLabels } from "./sources/openfda";
 import {
   buildQuery,
   CASE_TYPES,
@@ -186,6 +186,8 @@ export interface EvidenceBundle {
   condition?: string;
   label: DrugLabel | null;
   labelStatus: LabelStatus;
+  /** The label whose indications decided the approval status (it may differ from the page's main label). */
+  approvalLabel: DrugLabel | null;
   /** The condition's MeSH synonyms used for searching and the off-label check. */
   synonyms: string[];
   studies: Article[];
@@ -257,12 +259,24 @@ export async function getEvidence(name: string, condition: string | undefined): 
   const preprints = (await withFunding(lit.preprints, label, problems)).filter((a) =>
     ["meta-analysis", "systematic-review", "rct", "clinical-trial", "observational", "other"].includes(a.design),
   );
-  let labelStatus = assessLabelStatus(label, condition, synonyms);
-  if (labelStatus.kind === "off-label" && label && condition) {
-    // Wording the text match cannot connect to the condition; Claude reads the indications, and its quote is checked against the label.
-    const [indicated] = label.indications.split(/limitations?\s+of\s+use/i);
-    const quote = await indicationQuote(drug, condition, indicated);
-    if (quote) labelStatus = { kind: "likely-approved", matched: quote, byAi: true };
+  // Every single-ingredient label for the drug: a use missing from one label (often a generic or over-the-counter one)
+  // can be on another.
+  const allLabels = condition ? await attempt("openFDA", problems, [] as DrugLabel[], () => getLabels(drug)) : [];
+  const ownLabels = allLabels.filter((l) => baseDrugName(l.genericName) === drug);
+  const checked = assessAcrossLabels(ownLabels.length ? ownLabels : label ? [label] : [], condition, synonyms);
+  let labelStatus = condition ? checked.status : assessLabelStatus(label, condition, synonyms);
+  let approvalLabel = checked.label ?? label;
+  if (labelStatus.kind === "off-label" && condition) {
+    // Wording the text match cannot connect to the condition; Claude reads the brand label's indications, and its quote is checked against the label.
+    const authority = labelsByAuthority(ownLabels.length ? ownLabels : label ? [label] : [])[0];
+    if (authority) {
+      const [indicated] = authority.indications.split(/limitations?\s+of\s+use/i);
+      const quote = await indicationQuote(drug, condition, indicated);
+      if (quote) {
+        labelStatus = { kind: "likely-approved", matched: quote, byAi: true };
+        approvalLabel = authority;
+      }
+    }
   }
   const fullCounts = counts ?? countsFromStudies(studies.filter((a) => a.aboutDrug));
   const grade = assessGrade({
@@ -286,6 +300,7 @@ export async function getEvidence(name: string, condition: string | undefined): 
     condition,
     label,
     labelStatus,
+    approvalLabel,
     synonyms,
     studies,
     totalStudies: lit.total,

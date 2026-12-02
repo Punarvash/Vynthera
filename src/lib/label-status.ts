@@ -38,6 +38,31 @@ export function assessLabelStatus(label: DrugLabel | null, condition: string | u
   return { kind: "off-label" };
 }
 
+const STRENGTH: Record<LabelStatus["kind"], number> = { approved: 0, "likely-approved": 1, limitation: 2, "off-label": 3, "no-condition": 4, "no-label": 5 };
+
+/** Brand (NDA/BLA) labels first: generic and over-the-counter labels can leave out uses the brand label lists. */
+export function labelsByAuthority(labels: DrugLabel[]): DrugLabel[] {
+  const brand = (l: DrugLabel) => l.applicationNumbers.some((n) => /^(NDA|BLA)/.test(n));
+  return [...labels].sort((a, b) => Number(brand(b)) - Number(brand(a)) || b.indications.length - a.indications.length);
+}
+
+/**
+ * Approval status across all of a drug's labels (brand, generic, prescription and over-the-counter): approved if any
+ * label's indications include the condition. Returns the label that decided it, for quoting.
+ */
+export function assessAcrossLabels(labels: DrugLabel[], condition: string | undefined, synonyms: string[] = []): { status: LabelStatus; label: DrugLabel | null } {
+  if (labels.length === 0) return { status: { kind: "no-label" }, label: null };
+  const seen = new Set<string>();
+  const distinct = labelsByAuthority(labels).filter((l) => (seen.has(l.indications) ? false : (seen.add(l.indications), true)));
+  let best: { status: LabelStatus; label: DrugLabel } | null = null;
+  for (const l of distinct) {
+    const status = assessLabelStatus(l, condition, synonyms);
+    if (!best || STRENGTH[status.kind] < STRENGTH[best.status.kind]) best = { status, label: l };
+    if (status.kind === "approved") break;
+  }
+  return best ?? { status: { kind: "no-label" }, label: null };
+}
+
 export function labelStatusText(status: LabelStatus, drug: string, condition?: string): string {
   switch (status.kind) {
     case "approved":

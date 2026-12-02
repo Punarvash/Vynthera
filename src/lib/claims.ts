@@ -49,7 +49,8 @@ export function sentenceWith(text: string | undefined, phrase: string | undefine
 
 function approvalClaim(e: EvidenceBundle): Claim | null {
   const s = e.labelStatus;
-  const l = e.label;
+  // Quote the label that decided the status, which can be a different product's label than the page's main one.
+  const l = e.approvalLabel ?? e.label;
   if (s.kind === "no-condition") return null;
   const source = l ? { name: `FDA label (${l.manufacturer})`, url: l.dailyMedUrl, date: l.effectiveDate } : { name: "openFDA drug labels" };
   const base = { id: "approval", topic: "FDA approval for this use", statement: labelStatusText(s, e.drug, e.condition), source };
