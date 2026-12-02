@@ -3,7 +3,7 @@ import { Card, SourceLink } from "./ui";
 import { ClaimsPanel } from "./claims-panel";
 import { summaryClaims } from "@/lib/claims";
 import { labelStatusText } from "@/lib/label-status";
-import { loadCosts, loadEvidence, loadOverview, loadSummary } from "@/lib/loaders";
+import { loadCosts, loadEvidence, loadIcd10, loadOverview, loadSummary } from "@/lib/loaders";
 import { money, unitLabel } from "@/lib/costs";
 import { firstSentences, truncate } from "@/lib/text";
 
@@ -18,7 +18,7 @@ function Tile({ heading, children }: { heading: string; children: React.ReactNod
 
 /** Key takeaways, scannable in about ten seconds. */
 export async function SummaryCard({ drug, condition }: { drug: string; condition?: string }) {
-  const [overview, evidence, costs] = await Promise.all([loadOverview(drug), loadEvidence(drug, condition), loadCosts(drug)]);
+  const [overview, evidence, costs, icd10] = await Promise.all([loadOverview(drug), loadEvidence(drug, condition), loadCosts(drug), loadIcd10(condition)]);
   const range = (r: { min: number; max: number }) => (r.min === r.max ? money(r.min) : `from ${money(r.min)}`);
   const perFill = costs.partD.find((r) => r.brand.toLowerCase() === r.generic.toLowerCase()) ?? costs.partD[0];
   const { label, mechanisms } = overview;
@@ -92,7 +92,7 @@ export async function SummaryCard({ drug, condition }: { drug: string; condition
           <p className="text-[0.95rem] text-muted">{labelStatusText(evidence.labelStatus, evidence.drug, condition)}</p>
         </Tile>
       </div>
-      <ClaimsPanel claims={summaryClaims(evidence, costs)} drug={evidence.drug} condition={condition} />
+      <ClaimsPanel claims={summaryClaims(evidence, costs, icd10)} drug={evidence.drug} condition={condition} />
     </Card>
   );
 }

@@ -5,6 +5,7 @@ import { abbreviationSynonyms } from "./condition-synonyms";
 import { loadCostFiles } from "./costs";
 import { getJson, isDemoMode } from "./http";
 import { baseDrugName } from "./sources/openfda";
+import { conditionFromCodeName, icd10Name, isIcd10Code } from "./sources/icd10";
 
 export type SuggestionKind = "drug" | "condition" | "class";
 
@@ -198,6 +199,11 @@ async function clinicalTablesConditions(q: string): Promise<string[]> {
 export async function suggest(raw: string, kinds: SuggestionKind[] = ["drug", "condition", "class"], limit = 8): Promise<Suggestion[]> {
   const q = normalize(raw);
   if (q.length < 2) return [];
+  // A complete ICD-10-CM code suggests its condition, with the code as the hint.
+  if (kinds.includes("condition") && isIcd10Code(raw)) {
+    const code = await icd10Name(raw).catch(() => null);
+    if (code) return [{ label: conditionFromCodeName(code.name), kind: "condition", hint: `ICD-10-CM ${code.code}` }];
+  }
   const all = await loadIndex();
   const scored = all
     .filter((e) => kinds.includes(e.kind))

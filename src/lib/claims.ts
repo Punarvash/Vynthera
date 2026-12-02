@@ -5,6 +5,7 @@ import type { EvidenceBundle } from "./evidence";
 import { labelStatusText } from "./label-status";
 import { money } from "./costs";
 import { firstSentences, truncate } from "./text";
+import { ICD10_SOURCE_URL, type Icd10Match } from "./sources/icd10";
 
 export type Confidence = "high" | "medium" | "low";
 export type CheckResult = "passed" | "failed" | "not-applicable";
@@ -173,9 +174,23 @@ function boxedWarningClaim(e: EvidenceBundle): Claim | null {
   };
 }
 
+function icd10Claim(condition: string | undefined, m: Icd10Match | null | undefined): Claim | null {
+  if (!condition || !m) return null;
+  return {
+    id: "icd10",
+    topic: "ICD-10-CM code",
+    statement: `Suggested code for ${condition}: ${m.best.code} (${m.best.name}).`,
+    source: { name: "ICD-10-CM, NLM Clinical Tables", url: ICD10_SOURCE_URL },
+    quote: `${m.best.code} ${m.best.name}`,
+    rule: "The code whose official name covers the most words of the condition, with the fewest extra words. Codes can be more specific than the condition name, so confirm before billing or submitting.",
+    confidence: "medium",
+    check: "not-applicable",
+  };
+}
+
 /** The facts on the summary card, each with its source and check. */
-export function summaryClaims(e: EvidenceBundle, c: CostBundle): Claim[] {
-  return [approvalClaim(e), evidenceClaim(e), mechanismClaim(e), ...costClaims(c), boxedWarningClaim(e)].filter((x): x is Claim => x !== null);
+export function summaryClaims(e: EvidenceBundle, c: CostBundle, icd10?: Icd10Match | null): Claim[] {
+  return [approvalClaim(e), icd10Claim(e.condition, icd10), evidenceClaim(e), mechanismClaim(e), ...costClaims(c), boxedWarningClaim(e)].filter((x): x is Claim => x !== null);
 }
 
 const REPO_ISSUES = "https://github.com/Punarvash/Vynthera/issues/new";

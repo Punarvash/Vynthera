@@ -16,6 +16,8 @@ interface Props {
   approval: "approved" | "off-label" | "unknown";
   gradeLabel: string;
   evidence: LetterEvidence[];
+  /** Suggested ICD-10-CM code for the condition, pre-filled for the physician to confirm. */
+  icd10?: string;
 }
 
 const EMPTY = {
@@ -136,7 +138,7 @@ function Field({
  */
 export function LetterGenerator(props: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [fields, setFields] = useState<Fields>({ ...EMPTY, diagnosis: props.condition ?? "" });
+  const [fields, setFields] = useState<Fields>({ ...EMPTY, diagnosis: props.condition ?? "", icd10: props.icd10 ?? "" });
   const [chosen, setChosen] = useState<Set<string>>(
     () => new Set(props.evidence.filter((e) => e.peerReviewed).slice(0, 5).map((e) => e.id)),
   );
@@ -151,7 +153,7 @@ export function LetterGenerator(props: Props) {
   }
 
   function clearAll() {
-    setFields({ ...EMPTY, diagnosis: props.condition ?? "" });
+    setFields({ ...EMPTY, diagnosis: props.condition ?? "", icd10: props.icd10 ?? "" });
     setLetter("");
   }
 

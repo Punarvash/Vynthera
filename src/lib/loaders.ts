@@ -8,6 +8,7 @@ import { getManufacturerBundle } from "./manufacturer";
 import { plainLanguage } from "./patient-info";
 import { medlinePlusForRxcuis, type MedlinePlusEntry } from "./sources/medlineplus";
 import type { SourceProblem } from "./types";
+import { icd10ForCondition } from "./sources/icd10";
 
 // Per-request memoization: the summary card and the tabs share one fetch of each bundle.
 export const loadOverview = cache(getDrugOverview);
@@ -35,3 +36,6 @@ export const loadPatientInfo = cache(async (drug: string, condition: string | un
   const costs = await loadCosts(drug).catch(() => null);
   return { evidence, medline, medlineEs, costs, plain: await plainLanguage(evidence, medline), problems };
 });
+
+/** Suggested ICD-10-CM code for the page's condition; null when there is no condition or no clear match. */
+export const loadIcd10 = cache(async (condition: string | undefined) => (condition ? icd10ForCondition(condition).catch(() => null) : null));

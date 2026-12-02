@@ -11,6 +11,7 @@ import { drugHref } from "@/lib/links";
 import { runSearch, type DrugMatch } from "@/lib/search";
 import { baseDrugName } from "@/lib/sources/openfda";
 import { didYouMean } from "@/lib/suggest";
+import { conditionFromCodeName, icd10Name, isIcd10Code } from "@/lib/sources/icd10";
 import { titleCase } from "@/lib/text";
 
 export const metadata: Metadata = { title: "Search" };
@@ -66,11 +67,14 @@ function phaseNote(maxPhase?: number): string | undefined {
 
 async function Results({ searchParams }: { searchParams: PageProps<"/search">["searchParams"] }) {
   const sp = await searchParams;
-  const q = cleanCondition(sp.q);
+  const typed = cleanCondition(sp.q);
   const condition = cleanCondition(sp.condition);
-  if (!q) {
+  if (!typed) {
     return <p>Type a drug, condition or mechanism to search.</p>;
   }
+  // An ICD-10-CM code ("E28.2") searches for its condition.
+  const code = isIcd10Code(typed) ? await icd10Name(typed).catch(() => null) : null;
+  const q = code ? conditionFromCodeName(code.name) : typed;
 
   const [r, suggestion] = await Promise.all([runSearch(q), didYouMean(q).catch(() => null)]);
 
@@ -137,6 +141,12 @@ async function Results({ searchParams }: { searchParams: PageProps<"/search">["s
   return (
     <>
       <SourceProblems problems={r.problems} />
+      {code && (
+        <p className="mb-6 rounded-lg border-l-4 border-gold bg-surface px-4 py-3 text-lg">
+          ICD-10-CM <strong>{code.code}</strong>: {code.name}. Showing results for <strong>{q}</strong>.
+        </p>
+      )}
+
       {offer && (
         <p className="mb-6 rounded-lg border-l-4 border-gold bg-surface px-4 py-3 text-lg">
           Did you mean{" "}

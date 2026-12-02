@@ -15,7 +15,7 @@ import { SpecialistsTab } from "@/components/specialists-tab";
 import { cleanFilters } from "@/lib/specialists";
 import { Card, LoadingBlock, Skeleton, SourceLink } from "@/components/ui";
 import { cleanCondition, cleanDrugName } from "@/lib/evidence";
-import { loadOverview } from "@/lib/loaders";
+import { loadIcd10, loadOverview } from "@/lib/loaders";
 import { parseTab } from "@/lib/tabs";
 import { titleCase } from "@/lib/text";
 
@@ -46,6 +46,19 @@ async function DrugHeading({ drug }: { drug: string }) {
   );
 }
 
+/** The suggested ICD-10-CM code for the condition, with closely related codes. */
+async function Icd10Line({ condition }: { condition: string }) {
+  const m = await loadIcd10(condition);
+  if (!m) return null;
+  return (
+    <span className="mt-1 block text-[0.95rem]">
+      <span className="font-semibold">Suggested ICD-10-CM: {m.best.code}</span> <span className="text-muted">({m.best.name})</span>
+      {m.others.length > 0 && <span className="text-muted"> · related: {m.others.map((o) => o.code).join(", ")}</span>}
+      <span className="text-muted"> · matched automatically; confirm the most specific code for the patient.</span>
+    </span>
+  );
+}
+
 function ConditionForm({ drug, condition, tab }: { drug: string; condition?: string; tab?: string }) {
   return (
     <form method="get" action={`/drug/${encodeURIComponent(drug)}`} className="no-print flex flex-wrap items-end gap-2">
@@ -73,6 +86,9 @@ function ConditionForm({ drug, condition, tab }: { drug: string; condition?: str
           <Link href={`/drug/${encodeURIComponent(drug)}${tab ? `?tab=${tab}` : ""}`} className="font-semibold text-navy underline">
             Show all uses instead
           </Link>
+          <Suspense fallback={null}>
+            <Icd10Line condition={condition} />
+          </Suspense>
         </p>
       )}
     </form>

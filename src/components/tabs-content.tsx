@@ -13,7 +13,7 @@ import { TrialCard } from "./trial-card";
 import { Card, LoadingBlock, SectionHeading, SourceLink } from "./ui";
 import { DESIGN_LABEL } from "@/lib/design";
 import { labelStatusText } from "@/lib/label-status";
-import { loadCases, loadEvidence } from "@/lib/loaders";
+import { loadCases, loadEvidence, loadIcd10 } from "@/lib/loaders";
 import { drugTerms, PAGE_SIZE } from "@/lib/evidence";
 import { countsByYear, type LiteratureProfile } from "@/lib/sources/europepmc";
 import { truncate } from "@/lib/text";
@@ -64,7 +64,7 @@ async function Timeline({ drug, label, condition, profile }: { drug: string; lab
 const LEVEL_LABEL = { high: "High", moderate: "Moderate", low: "Low", "very-low": "Very low" } as const;
 
 export async function EvidenceTab({ drug, condition }: { drug: string; condition?: string }) {
-  const e = await loadEvidence(drug, condition);
+  const [e, icd10] = await Promise.all([loadEvidence(drug, condition), loadIcd10(condition)]);
   const topic = condition ? `${e.drug} for ${condition}` : e.drug;
   const approval =
     e.labelStatus.kind === "approved" || e.labelStatus.kind === "likely-approved"
@@ -238,6 +238,7 @@ export async function EvidenceTab({ drug, condition }: { drug: string; condition
             condition={condition}
             approval={approval}
             gradeLabel={e.grade.label}
+            icd10={icd10?.best.code}
             evidence={[...mainStudies, ...e.studies.filter((a) => !a.aboutDrug), ...e.preprints].slice(0, 15).map(toCitation)}
           />
         }>
