@@ -70,6 +70,18 @@ interface RequestOptions {
   quiet?: boolean;
 }
 
+/** With VYNTHERA_TIMING=1, every 30 seconds log the requests still open and how far ahead each rate-limit queue is booked. */
+const inFlight = new Map<number, { host: string; since: number }>();
+let nextId = 0;
+if (process.env.VYNTHERA_TIMING === "1") {
+  setInterval(() => {
+    const now = Date.now();
+    const open = [...inFlight.values()].map((r) => `${r.host} ${Math.round((now - r.since) / 1000)}s`);
+    const queues = [...nextSlot.entries()].filter(([, at]) => at > now).map(([h, at]) => `${h} +${Math.round((at - now) / 1000)}s`);
+    if (open.length || queues.length) console.warn(`[open] ${new Date(now).toISOString().slice(11, 19)} ${open.length} requests: ${open.slice(0, 12).join(", ")} | queued: ${queues.join(", ") || "none"}`);
+  }, 30_000).unref();
+}
+
 /** With VYNTHERA_TIMING=1, log requests that waited in the rate-limit queue or took more than 3 seconds. */
 function logTiming(host: string, waitedMs: number, tookMs: number, outcome: string): void {
   if (process.env.VYNTHERA_TIMING === "1" && (waitedMs > 3000 || tookMs > 3000)) {
@@ -85,6 +97,8 @@ async function request(source: string, url: string, init?: RequestInit, opts: Re
   if (hostIsDown(host)) throw new SourceError(source, "timed out");
   for (let attempt = 0; ; attempt++) {
     const queued = Date.now();
+    const id = nextId++;
+    inFlight.set(id, { host, since: queued });
     await waitForSlot(host);
     const started = Date.now();
     let res: Response;
@@ -99,6 +113,8 @@ async function request(source: string, url: string, init?: RequestInit, opts: Re
       logTiming(host, started - queued, Date.now() - started, "failed");
       const reason = err instanceof Error && err.name === "TimeoutError" ? "timed out" : "could not be reached";
       throw new SourceError(source, reason);
+    } finally {
+      inFlight.delete(id);
     }
     // Back off and retry when rate-limited or briefly unavailable.
     if ((res.status === 429 || res.status === 503) && attempt < 2) {

@@ -33,4 +33,6 @@ jobs:
           echo "Slow data requests by host (count, then the slowest):"
           grep '\[slow\]' server.log | awk '{print $2}' | sort | uniq -c | sort -rn || true
           grep '\[slow\]' server.log | sort -t' ' -k6 -n -r | head -20 || true
+          echo "Open requests over time:"
+          grep '\[open\]' server.log | cut -c1-400 || true
           tail -60 server.log
