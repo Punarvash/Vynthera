@@ -70,11 +70,16 @@ function conditionTerm(condition: string, field = ""): string {
 
 export async function searchPreprints(drugTerms: string[], condition: string | undefined, pageSize = 10): Promise<Article[]> {
   "use cache";
-  cacheLife("days");
   const drug = `(${drugTerms.map(term).join(" OR ")})`;
   const query = `${drug}${condition ? ` AND ${conditionTerm(condition)}` : ""} AND SRC:PPR`;
   const url = `${BASE}?format=json&resultType=core&pageSize=${pageSize}&query=${encodeURIComponent(query)}`;
-  const data = await getJson<RawResponse>(SOURCE, url);
+  // Failures return an empty list, kept briefly, rather than throwing (see literatureProfile).
+  const data = await getJson<RawResponse>(SOURCE, url).catch(() => null);
+  if (!data) {
+    cacheLife("seconds");
+    return [];
+  }
+  cacheLife("days");
   return (data.resultList?.result ?? []).map(toPreprint).filter((a): a is Article => a !== null);
 }
 
