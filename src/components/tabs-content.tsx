@@ -16,6 +16,7 @@ import { labelStatusText } from "@/lib/label-status";
 import { loadCases, loadEvidence, loadIcd10 } from "@/lib/loaders";
 import { drugTerms, PAGE_SIZE } from "@/lib/evidence";
 import { countsByYear, type LiteratureProfile } from "@/lib/sources/europepmc";
+import { withDeadline } from "@/lib/http";
 import { truncate } from "@/lib/text";
 import type { Article, DrugLabel } from "@/lib/types";
 
@@ -53,7 +54,8 @@ const DOMAIN_STYLE = {
 /** Exact counts per year load after the rest of the tab; the relevance sample shows if they fail. */
 async function Timeline({ drug, label, condition, profile }: { drug: string; label: DrugLabel | null; condition?: string; profile: LiteratureProfile }) {
   const latest = Math.max(...Object.keys(profile.byYear).map(Number).filter(Number.isFinite));
-  const exact = profile.sampled < profile.total ? await countsByYear(drugTerms(drug, label), condition, latest) : null;
+  // Exact yearly counts are a refinement; if Europe PMC is slow the chart uses the sampled counts.
+  const exact = profile.sampled < profile.total ? await withDeadline(countsByYear(drugTerms(drug, label), condition, latest), 10_000, null) : null;
   return exact ? (
     <PublicationTimeline byYear={exact} total={profile.total} sampled={profile.total} />
   ) : (

@@ -87,3 +87,13 @@ describe("error reports", () => {
     expect(url.searchParams.get("body")).toMatch(/do not include any patient information/);
   });
 });
+
+describe("time limit for optional sources", () => {
+  it("returns the fallback when a source is too slow or fails, and the value when it is quick", async () => {
+    const { withDeadline } = await import("../http");
+    const slow = new Promise<string>((r) => setTimeout(() => r("late"), 200));
+    expect(await withDeadline(slow, 20, "fallback")).toBe("fallback");
+    expect(await withDeadline(Promise.resolve("quick"), 50, "fallback")).toBe("quick");
+    expect(await withDeadline(Promise.reject(new Error("down")), 50, "fallback")).toBe("fallback");
+  });
+});

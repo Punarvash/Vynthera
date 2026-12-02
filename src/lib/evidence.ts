@@ -1,4 +1,7 @@
-import { describeError } from "./http";
+import { describeError, withDeadline } from "./http";
+
+/** Europe PMC adds citation counts, preprints and full-text funding; the page waits for it at most this long per step. */
+const EUROPE_PMC_BUDGET_MS = 10_000;
 import { classifyFunding, fundingFromStatement } from "./funding";
 import { assessGrade, countsFromStudies, uncertaintyStatement, verdict } from "./grade";
 import { assessLabelStatus } from "./label-status";
@@ -96,7 +99,7 @@ async function literature(
     attempt("PubMed", problems, { total: 0, ids: [] as string[], meshTerms: [] as string[] }, () => run(Boolean(options.therapy))),
     options.preprints === false
       ? Promise.resolve([] as Article[])
-      : attempt("Europe PMC", problems, [] as Article[], () => searchPreprints(terms, condition)),
+      : attempt("Europe PMC", problems, [] as Article[], () => withDeadline(searchPreprints(terms, condition), EUROPE_PMC_BUDGET_MS, [] as Article[])),
   ]);
   // The therapy filter is a precision aid; if it removes everything, fall back to the plain search.
   const search =
@@ -213,7 +216,7 @@ export async function getEvidence(name: string, condition: string | undefined): 
     literature(drug, condition, EVIDENCE_TYPES, PAGE_SIZE, problems, label, { therapy: true }),
     designCounts(terms, condition, problems),
     attempt("ClinicalTrials.gov", problems, { total: 0, trials: [] as Trial[] }, () => searchTrials(drug, condition)),
-    attempt("Europe PMC", problems, null as LiteratureProfile | null, () => literatureProfile(terms, condition)),
+    attempt("Europe PMC", problems, null as LiteratureProfile | null, () => withDeadline(literatureProfile(terms, condition), EUROPE_PMC_BUDGET_MS, null)),
     condition ? attempt("PubMed", problems, [] as string[], () => meshSynonyms(condition)) : Promise.resolve([] as string[]),
     // Cochrane reviews of this use, so the most rigorous graded evidence is never missed by relevance ranking.
     condition ? attempt("PubMed", problems, [] as Article[], () => cochraneReviews(terms, condition)) : Promise.resolve([] as Article[]),
@@ -234,7 +237,7 @@ export async function getEvidence(name: string, condition: string | undefined): 
   const known = new Set(lit.articles.map((a) => a.id));
   const extra = cochrane.filter((a) => !known.has(a.id)).map((a) => ({ ...a, aboutDrug: isAboutDrug(a, terms) }));
   let studies = await withFunding([...lit.articles, ...extra], label, problems);
-  studies = await withFullTextFunding(studies, label, profile);
+  studies = await withDeadline(withFullTextFunding(studies, label, profile), EUROPE_PMC_BUDGET_MS, studies);
   studies = orderStudies(withCitations(studies, profile));
 
   // Direction of effect for the main-topic studies, when an AI key is configured.
@@ -312,8 +315,9 @@ export async function getMoreStudies(name: string, condition: string | undefined
   });
   if (problems.length) throw new Error("PubMed is not responding right now.");
   const terms = drugTerms(drug, label);
-  const profile = await literatureProfile(terms, condition).catch(() => null);
-  const studies = await withFullTextFunding(await withFunding(lit.articles, label, problems), label, profile, 8);
+  const profile = await withDeadline(literatureProfile(terms, condition), EUROPE_PMC_BUDGET_MS, null);
+  const funded = await withFunding(lit.articles, label, problems);
+  const studies = await withDeadline(withFullTextFunding(funded, label, profile, 8), EUROPE_PMC_BUDGET_MS, funded);
   return orderStudies(withCitations(studies, profile));
 }
 
@@ -332,8 +336,9 @@ export async function getCases(name: string, condition: string | undefined): Pro
   const drug = label ? baseDrugName(label.genericName) : name.toLowerCase();
   const lit = await literature(drug, condition, CASE_TYPES, 30, problems, label);
   // Case reports about the drug come before ones that only mention it.
-  const profile = await literatureProfile(lit.terms, condition).catch(() => null);
-  const cases = orderStudies(withCitations(await withFullTextFunding(await withFunding(lit.articles, label, problems), label, profile, 8), profile));
+  const profile = await withDeadline(literatureProfile(lit.terms, condition), EUROPE_PMC_BUDGET_MS, null);
+  const fundedCases = await withFunding(lit.articles, label, problems);
+  const cases = orderStudies(withCitations(await withDeadline(withFullTextFunding(fundedCases, label, profile, 8), EUROPE_PMC_BUDGET_MS, fundedCases), profile));
   const preprints = (await withFunding(lit.preprints, label, problems)).filter(
     (a) => a.design === "case-report" || a.design === "case-series",
   );

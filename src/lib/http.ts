@@ -142,3 +142,23 @@ export function describeError(err: unknown): string {
   if (err instanceof Error) return err.message;
   return "Unknown error";
 }
+
+/**
+ * Resolves to `fallback` if `promise` has not settled within `ms`, so an optional source that is slow or down
+ * (citation counts, preprints) cannot hold up the whole page. The slow request is left to finish on its own.
+ */
+export function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
