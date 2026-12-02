@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { CostMeta, NegotiatedFile, PartBFile, PartBSpendingFile, PlanCoverageFile, VaFile } from "../../src/lib/cost-data.ts";
 import { collect, csvRecords, download, extract, fetchOk, pipeRecords, zipEntries, zipLines } from "./io.ts";
 import { pickCsv, pickDataset, toIsoDate } from "./parse.ts";
-import { parseZctaGazetteer, parseNegotiated, parsePartB, parsePartBSpending, parseSharedStrings, parseVaPrices, sheetRows, TopPrescribers } from "./parse-extra.ts";
+import { parseGeneticsIndex, parseOrphaAges, parseOrphaNames, parseOrphaPrevalence, parseZctaGazetteer, parseNegotiated, type RareDisorder, parsePartB, parsePartBSpending, parseSharedStrings, parseVaPrices, sheetRows, TopPrescribers } from "./parse-extra.ts";
 import { CostReader, FormularyReader, PlanReader, summarizeCoverage } from "./parse-formulary.ts";
 
 const OUT_DIR = new URL("../../data/costs/", import.meta.url);
@@ -237,4 +237,37 @@ export async function importZipCentroids(): Promise<void> {
     }
   }
   throw lastError instanceof Error ? lastError : new Error("No Census Gazetteer file found");
+}
+
+/**
+ * Rare diseases for the drug page's rare-disease card: Orphanet's list (names, synonyms, prevalence, onset,
+ * inheritance, ICD-10; Orphadata, CC BY 4.0) and the MedlinePlus Genetics condition index (names -> page).
+ */
+export async function importRareDiseases(): Promise<void> {
+  const text = async (url: string) => (await fetchOk(url)).text();
+  const [names, prevalence, ages, genetics] = await Promise.all([
+    text("https://www.orphadata.com/data/xml/en_product1.xml").then(parseOrphaNames),
+    text("https://www.orphadata.com/data/xml/en_product9_prev.xml").then(parseOrphaPrevalence),
+    text("https://www.orphadata.com/data/xml/en_product9_ages.xml").then(parseOrphaAges),
+    text("https://medlineplus.gov/download/TopicIndex.xml").then(parseGeneticsIndex),
+  ]);
+  if (names.size < 5000) throw new Error(`Orphanet list looks wrong: only ${names.size} disorders`);
+  const disorders: RareDisorder[] = [...names.entries()].map(([code, d]) => {
+    const a = ages.get(code);
+    return [code, d.name, d.synonyms, prevalence.get(code) ?? "", a?.onset ?? [], (a?.inheritance ?? []).filter((i) => i !== "Not applicable"), d.icd10, d.link];
+  });
+  await mkdir(new URL("../search/", OUT_DIR), { recursive: true });
+  await writeFile(
+    new URL("../search/rare-diseases.json", OUT_DIR),
+    JSON.stringify({
+      sources: {
+        orphanet: "Orphadata (Orphanet), https://www.orphadata.com/, licensed CC BY 4.0",
+        genetics: "MedlinePlus Genetics, US National Library of Medicine, https://medlineplus.gov/genetics/",
+      },
+      importedAt: new Date().toISOString().slice(0, 10),
+      disorders,
+      genetics,
+    }),
+  );
+  console.log(`Rare diseases: ${disorders.length} Orphanet disorders, ${Object.keys(genetics).length} MedlinePlus Genetics names`);
 }

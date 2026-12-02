@@ -11,6 +11,7 @@ import { CasesTab, EvidenceTab } from "@/components/tabs-content";
 import { PatientTab } from "@/components/patient-tab";
 import { ManufacturerTab } from "@/components/manufacturer-tab";
 import { CostsTab } from "@/components/costs-tab";
+import { RareDiseaseCard } from "@/components/rare-disease-card";
 import { SpecialistsTab } from "@/components/specialists-tab";
 import { cleanFilters } from "@/lib/specialists";
 import { Card, LoadingBlock, Skeleton, SourceLink } from "@/components/ui";
@@ -111,6 +112,11 @@ async function DrugContent({ params, searchParams }: Props) {
       <Suspense fallback={<Card><LoadingBlock label="Loading key takeaways…" lines={4} /></Card>}>
         <SummaryCard {...props} />
       </Suspense>
+      {condition && (
+        <Suspense fallback={null}>
+          <RareDiseaseCard condition={condition} />
+        </Suspense>
+      )}
       <Suspense fallback={<Card><LoadingBlock label="Summarizing the evidence…" lines={3} /></Card>}>
         <AiSummary {...props} />
       </Suspense>

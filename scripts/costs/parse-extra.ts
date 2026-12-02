@@ -331,3 +331,94 @@ export function parseZctaGazetteer(lines: string[]): Record<string, [number, num
   }
   return out;
 }
+
+/** One rare disorder: [ORPHAcode, name, synonyms, prevalence, ages of onset, inheritance, ICD-10 codes, Orphanet link]. */
+export type RareDisorder = [string, string, string[], string, string[], string[], string[], string];
+
+const xmlText = (s: string | undefined) =>
+  (s ?? "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+
+/** Top-level <Disorder> blocks of an Orphadata file. */
+function disorderBlocks(xml: string): string[] {
+  return xml.split(/<Disorder id="\d+">/).slice(1).map((b) => b.split(/\n    <\/Disorder>/)[0]);
+}
+
+/** Orphadata product1: name, synonyms, ICD-10 codes and expert link for each disorder (not groups or subtypes). */
+export function parseOrphaNames(xml: string): Map<string, { name: string; synonyms: string[]; icd10: string[]; link: string }> {
+  const out = new Map<string, { name: string; synonyms: string[]; icd10: string[]; link: string }>();
+  for (const b of disorderBlocks(xml)) {
+    const code = b.match(/<OrphaCode>(\d+)<\/OrphaCode>/)?.[1];
+    const name = xmlText(b.match(/<Name lang="en">([^<]*)<\/Name>/)?.[1]);
+    const group = xmlText(b.match(/<DisorderGroup id="\d+">\s*<Name lang="en">([^<]*)<\/Name>/)?.[1]);
+    if (!code || !name || group !== "Disorder") continue;
+    const synonyms = [...b.matchAll(/<Synonym lang="en">([^<]*)<\/Synonym>/g)].map((m) => xmlText(m[1])).filter(Boolean);
+    const icd10 = [...b.matchAll(/<Source>ICD-10<\/Source>\s*<Reference>([^<]+)<\/Reference>/g)].map((m) => m[1].trim());
+    const link = xmlText(b.match(/<ExpertLink lang="en">([^<]*)<\/ExpertLink>/)?.[1]).replace(/^http:/, "https:");
+    out.set(code, { name, synonyms, icd10: [...new Set(icd10)], link });
+  }
+  return out;
+}
+
+/**
+ * Orphadata product9_prev: one prevalence statement per disorder. A validated point prevalence class is preferred
+ * (worldwide, then Europe, then anywhere), then a birth prevalence class, then the number of reported cases or families.
+ */
+export function parseOrphaPrevalence(xml: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const b of disorderBlocks(xml)) {
+    const code = b.match(/<OrphaCode>(\d+)<\/OrphaCode>/)?.[1];
+    if (!code) continue;
+    const items = b.split("<Prevalence id=").slice(1).map((p) => ({
+      type: xmlText(p.match(/<PrevalenceType id="\d+">\s*<Name lang="en">([^<]*)</)?.[1]),
+      cls: xmlText(p.match(/<PrevalenceClass id="\d+">\s*<Name lang="en">([^<]*)</)?.[1]),
+      geo: xmlText(p.match(/<PrevalenceGeographic id="\d+">\s*<Name lang="en">([^<]*)</)?.[1]),
+      validated: /<PrevalenceValidationStatus id="\d+">\s*<Name lang="en">Validated</.test(p),
+      cases: Number(p.match(/<ValMoy>([\d.]+)<\/ValMoy>/)?.[1] ?? 0),
+    }));
+    const geoRank = (g: string) => (g === "Worldwide" ? 0 : g === "Europe" ? 1 : 2);
+    const withClass = (type: string) =>
+      items.filter((i) => i.type === type && i.cls && i.validated && i.cls !== "Unknown").sort((a, b) => geoRank(a.geo) - geoRank(b.geo))[0];
+    const point = withClass("Point prevalence");
+    const birth = withClass("Prevalence at birth");
+    const cases = items.filter((i) => i.type === "Cases/families" && i.validated && i.cases > 0).sort((a, b) => b.cases - a.cases)[0];
+    if (point) out.set(code, `${point.cls} (${point.geo.toLowerCase() === "worldwide" ? "worldwide" : point.geo})`);
+    else if (birth) out.set(code, `${birth.cls} at birth (${birth.geo.toLowerCase() === "worldwide" ? "worldwide" : birth.geo})`);
+    else if (cases) out.set(code, `${Math.round(cases.cases)} cases or families reported`);
+  }
+  return out;
+}
+
+/** Orphadata product9_ages: typical ages of onset and types of inheritance. */
+export function parseOrphaAges(xml: string): Map<string, { onset: string[]; inheritance: string[] }> {
+  const out = new Map<string, { onset: string[]; inheritance: string[] }>();
+  for (const b of disorderBlocks(xml)) {
+    const code = b.match(/<OrphaCode>(\d+)<\/OrphaCode>/)?.[1];
+    if (!code) continue;
+    const onset = [...b.matchAll(/<AverageAgeOfOnset id="\d+">\s*<Name lang="en">([^<]*)</g)].map((m) => xmlText(m[1]));
+    const inheritance = [...b.matchAll(/<TypeOfInheritance id="\d+">\s*<Name lang="en">([^<]*)</g)].map((m) => xmlText(m[1]));
+    out.set(code, { onset, inheritance });
+  }
+  return out;
+}
+
+/** MedlinePlus Genetics TopicIndex.xml: condition title and other names -> page slug. */
+export function parseGeneticsIndex(xml: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const section = xml.split('<topic id="Conditions">')[1]?.split(/<topic id="(?!Conditions)/)[0] ?? "";
+  for (const t of section.split("<topic>").slice(1)) {
+    const slug = t.match(/<url>https:\/\/medlineplus\.gov\/genetics\/condition\/([^<]+)<\/url>/)?.[1];
+    if (!slug) continue;
+    const names = [t.match(/<title>([^<]*)<\/title>/)?.[1], ...[...t.matchAll(/<other_name>([^<]*)<\/other_name>/g)].map((m) => m[1])];
+    for (const n of names) {
+      const k = xmlText(n).toLowerCase();
+      if (k && !(k in out)) out[k] = slug;
+    }
+  }
+  return out;
+}

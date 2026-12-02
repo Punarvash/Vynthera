@@ -8,7 +8,7 @@ import type { CostMeta, NadacFile, NadacHistoryFile, PartDFile } from "../../src
 import { NadacHistory } from "./parse-extra.ts";
 import { NadacAccumulator, parsePartD, pickApi, pickCsv, pickDataset, toIsoDate } from "./parse.ts";
 import { csvRecords, fetchOk } from "./io.ts";
-import { importConditionNames, importZipCentroids, importNegotiated, importTopPrescribers, importPartB, importPartBSpending, importPlanCoverage, importVa } from "./import-extra.ts";
+import { importConditionNames, importRareDiseases, importZipCentroids, importNegotiated, importTopPrescribers, importPartB, importPartBSpending, importPlanCoverage, importVa } from "./import-extra.ts";
 
 const OUT_DIR = new URL("../../data/costs/", import.meta.url);
 const MEDICAID_CATALOG = "https://data.medicaid.gov/api/1/metastore/schemas/dataset/items";
@@ -154,6 +154,7 @@ async function main(): Promise<void> {
       ["VA Federal Supply Schedule", () => importVa(meta)],
       ["Search condition names", () => importConditionNames()],
       ["ZIP code centroids", () => importZipCentroids()],
+      ["Rare diseases", () => importRareDiseases()],
       ["Top prescribers nationwide", () => importTopPrescribers(meta, cms)],
     );
   }

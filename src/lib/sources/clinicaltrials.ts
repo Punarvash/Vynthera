@@ -160,3 +160,15 @@ export function trialOrder(t: Trial): number {
   if (/RECRUITING|ACTIVE|ENROLLING/.test(t.status)) return 2;
   return 3;
 }
+
+/** How many studies are recruiting for a condition, and a link to see them. */
+export async function recruitingForCondition(condition: string): Promise<{ count: number; url: string }> {
+  "use cache";
+  cacheLife("days");
+  const q = new URLSearchParams({ "query.cond": condition, "filter.overallStatus": "RECRUITING", countTotal: "true", pageSize: "1", fields: "NCTId" });
+  const data = await getJson<{ totalCount?: number }>(SOURCE, `${BASE}?${q}`);
+  return {
+    count: data.totalCount ?? 0,
+    url: `https://clinicaltrials.gov/search?${new URLSearchParams({ cond: condition, aggFilters: "status:rec" })}`,
+  };
+}

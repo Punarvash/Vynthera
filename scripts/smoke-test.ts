@@ -36,6 +36,9 @@ const pages: [string, string][] = [
   ["costs: clinic-given biologic", "/drug/infliximab?tab=costs"],
   ["costs: biologic with biosimilars", "/drug/adalimumab?tab=costs"],
   ["costs: 2027 negotiated", "/drug/semaglutide?tab=costs"],
+  ["rare disease card", "/drug/imiglucerase?condition=Gaucher+disease&tab=evidence"],
+  ["ICD-10 code search", "/search?q=E28.2"],
+  ["specialists: radius", "/drug/metformin?condition=type+2+diabetes+mellitus&tab=specialists&zip=77030&radius=25"],
 ];
 
 function text(html: string): string {
