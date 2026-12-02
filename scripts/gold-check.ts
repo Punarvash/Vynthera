@@ -21,10 +21,13 @@ function shown(status: string | undefined): "approved" | "off-label" | "unknown"
 }
 
 const results: { pair: Pair; got: string; raw?: string; failedChecks: number; ok: boolean }[] = [];
-for (const pair of pairs) {
+// Four pages at a time; each page has its own time limit so one slow source cannot stall the whole check.
+async function check(pair: Pair): Promise<void> {
   const path = `/drug/${encodeURIComponent(pair.drug)}?${new URLSearchParams({ condition: pair.condition, tab: "evidence" })}`;
   try {
-    const html = await (await fetch(base + path, { signal: AbortSignal.timeout(150_000) })).text();
+    const started = performance.now();
+    const html = await (await fetch(base + path, { signal: AbortSignal.timeout(Number(process.env.PAGE_TIMEOUT_MS ?? 90_000)) })).text();
+    console.log(`  ${Math.round(performance.now() - started)} ms ${pair.drug} / ${pair.condition}`);
     const raw = html.match(/data-label-status="([a-z-]+)"/)?.[1];
     const got = shown(raw);
     const failedChecks = (html.match(/Quote not found in the current source/g) ?? []).length;
@@ -33,6 +36,8 @@ for (const pair of pairs) {
     results.push({ pair, got: `error: ${err instanceof Error ? err.message : String(err)}`, failedChecks: 0, ok: false });
   }
 }
+for (let i = 0; i < pairs.length; i += 4) await Promise.all(pairs.slice(i, i + 4).map(check));
+results.sort((a, b) => pairs.indexOf(a.pair) - pairs.indexOf(b.pair));
 
 const correct = results.filter((r) => r.ok).length;
 const accuracy = correct / results.length;

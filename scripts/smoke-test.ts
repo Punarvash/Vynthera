@@ -62,7 +62,7 @@ for (const [name, path] of pages) {
   let res: Response;
   let html: string;
   try {
-    res = await fetch(base + path, { redirect: "follow", signal: AbortSignal.timeout(180_000) });
+    res = await fetch(base + path, { redirect: "follow", signal: AbortSignal.timeout(Number(process.env.PAGE_TIMEOUT_MS ?? 90_000)) });
     html = await res.text();
   } catch (err) {
     // A page that never finishes is a failure, but keep checking the others.
