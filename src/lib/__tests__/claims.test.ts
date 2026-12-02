@@ -74,6 +74,16 @@ describe("summary claims", () => {
     expect(cost.statement).toMatch(/\$0\.020/);
   });
 
+  it("checks the generic price within its pricing unit when liquids are priced per mL", () => {
+    const mixed = {
+      ...costs,
+      generic: [...costs.generic, { description: "OSELTAMIVIR 6 MG/ML SUSP", perUnit: 0.005, unit: "ML", effectiveDate: "2026-11-25", brand: false, otc: false }],
+    } as unknown as CostBundle;
+    const cost = summaryClaims(evidence({ kind: "off-label" }), mixed).find((c) => c.id === "cost-generic")!;
+    expect(cost.check).toBe("passed");
+    expect(cost.statement).toBe("Generic from $0.020 per unit (NADAC).");
+  });
+
   it("leaves out the approval claim when no condition is given", () => {
     expect(summaryClaims(evidence({ kind: "no-condition" }), costs).some((c) => c.id === "approval")).toBe(false);
   });
@@ -108,5 +118,37 @@ describe("approval across all labels", () => {
     expect(r.label?.manufacturer).toBe("Rx Co");
     expect(assessAcrossLabels([otc, rx], "psoriasis").status.kind).toBe("off-label");
     expect(assessAcrossLabels([], "psoriasis").status.kind).toBe("no-label");
+  });
+});
+
+describe("Limitations of Use notes", () => {
+  const humira =
+    "1.1 Rheumatoid Arthritis HUMIRA is indicated for reducing signs and symptoms in adults with RA. 1.7 Ulcerative Colitis HUMIRA is indicated for the treatment of moderately to severely active ulcerative colitis in adults and pediatric patients 5 years of age and older. Limitations of Use: The effectiveness of HUMIRA has not been established in patients who have lost response to or were intolerant to TNF blockers. 1.8 Plaque Psoriasis HUMIRA is indicated for the treatment of adult patients with moderate to severe chronic plaque psoriasis. 1.9 Hidradenitis Suppurativa HUMIRA is indicated for the treatment of moderate to severe hidradenitis suppurativa in patients 12 years of age and older.";
+
+  it("ends a note at the next numbered subsection, so later indications still count", async () => {
+    const { splitIndications, assessLabelStatus } = await import("../label-status");
+    const { indicated, limits } = splitIndications(humira);
+    expect(limits).toMatch(/^The effectiveness of HUMIRA has not been established/);
+    expect(limits).not.toMatch(/hidradenitis/i);
+    expect(indicated).toMatch(/hidradenitis suppurativa in patients 12 years/);
+    expect(assessLabelStatus({ ...label, indications: humira }, "hidradenitis suppurativa").kind).toBe("approved");
+  });
+
+  it("ends a note at the next sentence that approves a use, but not at one that says 'not indicated'", async () => {
+    const { splitIndications, assessLabelStatus } = await import("../label-status");
+    const text =
+      "DRUG is indicated as an adjunct to diet and exercise in adults with type 2 diabetes mellitus. Limitations of Use: Not recommended in patients with type 1 diabetes mellitus. It is not indicated for diabetic ketoacidosis. DRUG is indicated to reduce cardiovascular death in adults with heart failure.";
+    const { indicated, limits } = splitIndications(text);
+    expect(limits).toBe("Not recommended in patients with type 1 diabetes mellitus. It is not indicated for diabetic ketoacidosis.");
+    expect(indicated).toMatch(/heart failure/);
+    expect(assessLabelStatus({ ...label, indications: text }, "type 1 diabetes mellitus").kind).toBe("limitation");
+    expect(assessLabelStatus({ ...label, indications: text }, "heart failure").kind).toBe("approved");
+    expect(assessLabelStatus({ ...label, indications: text }, "diabetic ketoacidosis").kind).toBe("limitation");
+  });
+
+  it("keeps a note that runs to the end of the section", async () => {
+    const { splitIndications } = await import("../label-status");
+    expect(splitIndications("X is indicated for A. Limitations of Use: not for B.")).toEqual({ indicated: "X is indicated for A.", limits: "not for B." });
+    expect(splitIndications("X is indicated for A.")).toEqual({ indicated: "X is indicated for A.", limits: "" });
   });
 });

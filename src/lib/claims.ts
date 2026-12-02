@@ -2,8 +2,8 @@
 // produced it, how sure that rule is, and an automatic check that the quoted text is really in the source.
 import type { CostBundle } from "./costs";
 import type { EvidenceBundle } from "./evidence";
-import { labelStatusText } from "./label-status";
-import { money } from "./costs";
+import { labelStatusText, splitIndications } from "./label-status";
+import { money, unitLabel } from "./costs";
 import { firstSentences, truncate } from "./text";
 import { ICD10_SOURCE_URL, type Icd10Match } from "./sources/icd10";
 
@@ -54,7 +54,7 @@ function approvalClaim(e: EvidenceBundle): Claim | null {
   if (s.kind === "no-condition") return null;
   const source = l ? { name: `FDA label (${l.manufacturer})`, url: l.dailyMedUrl, date: l.effectiveDate } : { name: "openFDA drug labels" };
   const base = { id: "approval", topic: "FDA approval for this use", statement: labelStatusText(s, e.drug, e.condition), source };
-  const [indicated] = (l?.indications ?? "").split(/limitations?\s+of\s+use/i);
+  const { indicated, limits } = splitIndications(l?.indications ?? "");
   switch (s.kind) {
     case "approved": {
       const quote = sentenceWith(indicated, s.matched) ?? s.matched;
@@ -83,7 +83,7 @@ function approvalClaim(e: EvidenceBundle): Claim | null {
     case "limitation":
       return {
         ...base,
-        quote: sentenceWith((l?.indications ?? "").split(/limitations?\s+of\s+use/i).slice(1).join(" "), e.condition),
+        quote: sentenceWith(limits, e.condition),
         rule: "The condition appears under the label's Limitations of Use, which lists uses the drug is not approved for.",
         confidence: "high",
         check: "not-applicable",
@@ -134,15 +134,17 @@ function costClaims(c: CostBundle): Claim[] {
   const out: Claim[] = [];
   const nadac = c.meta.nadac;
   if (c.genericRange) {
-    const lowest = Math.min(...c.generic.map((p) => p.perUnit));
+    const { min, unit } = c.genericRange;
+    // The range covers the most common pricing unit only (tablets "EA", liquids "ML"), so check against those products.
+    const lowest = Math.min(...c.generic.filter((p) => p.unit === unit).map((p) => p.perUnit));
     out.push({
       id: "cost-generic",
       topic: "Generic pharmacy cost",
-      statement: `Generic from ${money(c.genericRange.min)} per unit (NADAC).`,
+      statement: `Generic from ${money(min)} ${unitLabel(unit)} (NADAC).`,
       source: { name: "NADAC, data.medicaid.gov", url: nadac?.url ?? "https://data.medicaid.gov/nadac", date: c.nadacAsOf },
-      rule: "The lowest NADAC price per unit among the drug's generic products in the weekly file.",
+      rule: "The lowest NADAC price among the drug's generic products in the weekly file, for its most common pricing unit (products priced in other units are compared separately on the Costs tab).",
       confidence: "high",
-      check: Math.abs(lowest - c.genericRange.min) < 1e-9 ? "passed" : "failed",
+      check: Math.abs(lowest - min) < 1e-9 ? "passed" : "failed",
     });
   }
   const perFill = c.partD.find((r) => r.brand.toLowerCase() === r.generic.toLowerCase()) ?? c.partD[0];

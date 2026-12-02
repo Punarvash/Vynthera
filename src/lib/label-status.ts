@@ -4,6 +4,32 @@ import type { DrugLabel, LabelStatus } from "./types";
 
 const STOPWORDS = new Set(["the", "and", "of", "in", "with", "for", "to", "a", "an", "or", "disease", "disorder", "syndrome"]);
 
+const LIMITATIONS = /limitations?\s+of\s+use\s*:?/i;
+// A Limitations of Use note ends where the next numbered subsection ("1.9 Hidradenitis Suppurativa") or the next
+// sentence approving a use ("HUMIRA is indicated for...") begins; it does not run to the end of the section.
+const NEXT_SUBSECTION = /\s\d{1,2}\.\d{1,2}\s+(?=[A-Z])/;
+const NEXT_INDICATION = /(?<=[.!?])\s+(?=[^.!?]*?(?<!\bnot\s)\b(?:is|are)\s+indicated\b)/i;
+
+/**
+ * Split a label's Indications and Usage text into the approved uses and the Limitations of Use notes.
+ * Labels with several indications can carry a note under one of them (ulcerative colitis) and approve more after it.
+ */
+export function splitIndications(text: string): { indicated: string; limits: string } {
+  const indicated: string[] = [];
+  const limits: string[] = [];
+  let rest = text;
+  for (let m = rest.match(LIMITATIONS); m && m.index !== undefined; m = rest.match(LIMITATIONS)) {
+    indicated.push(rest.slice(0, m.index));
+    const after = rest.slice(m.index + m[0].length);
+    const ends = [after.search(NEXT_SUBSECTION), after.search(NEXT_INDICATION)].filter((i) => i >= 0);
+    const end = ends.length ? Math.min(...ends) : after.length;
+    limits.push(after.slice(0, end));
+    rest = after.slice(end);
+  }
+  indicated.push(rest);
+  return { indicated: indicated.join(" ").replace(/\s+/g, " ").trim(), limits: limits.join(" ").replace(/\s+/g, " ").trim() };
+}
+
 /**
  * Decide whether a condition appears in the FDA label's Indications and Usage section.
  * Text matching can miss synonyms (e.g. "T2DM"), so the UI always links to the label to verify.
@@ -13,10 +39,10 @@ export function assessLabelStatus(label: DrugLabel | null, condition: string | u
   const cond = condition?.trim();
   if (!cond) return { kind: "no-condition" };
 
-  // Text after "Limitations of Use" lists uses the drug is NOT indicated for.
-  const [indicated, ...limits] = label.indications.split(/limitations?\s+of\s+use/i);
+  // Limitations of Use notes list uses the drug is NOT indicated for.
+  const { indicated, limits } = splitIndications(label.indications);
   const indicatedText = ` ${normalizeForMatch(indicated)} `;
-  const limitText = ` ${normalizeForMatch(limits.join(" "))} `;
+  const limitText = ` ${normalizeForMatch(limits)} `;
   const phrase = normalizeForMatch(cond);
   if (!phrase) return { kind: "no-condition" };
 

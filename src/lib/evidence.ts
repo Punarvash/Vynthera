@@ -4,7 +4,7 @@ import { describeError, withDeadline } from "./http";
 const EUROPE_PMC_BUDGET_MS = 10_000;
 import { classifyFunding, fundingFromStatement } from "./funding";
 import { assessGrade, countsFromStudies, uncertaintyStatement, verdict } from "./grade";
-import { assessAcrossLabels, assessLabelStatus, labelsByAuthority } from "./label-status";
+import { assessAcrossLabels, assessLabelStatus, labelsByAuthority, splitIndications } from "./label-status";
 import { compareDesign } from "./design";
 import { assessDirections, indicationQuote } from "./ai-assess";
 import { isAboutDrug } from "./study-features";
@@ -270,7 +270,7 @@ export async function getEvidence(name: string, condition: string | undefined): 
     // Wording the text match cannot connect to the condition; Claude reads the brand label's indications, and its quote is checked against the label.
     const authority = labelsByAuthority(ownLabels.length ? ownLabels : label ? [label] : [])[0];
     if (authority) {
-      const [indicated] = authority.indications.split(/limitations?\s+of\s+use/i);
+      const { indicated } = splitIndications(authority.indications);
       const quote = await indicationQuote(drug, condition, indicated);
       if (quote) {
         labelStatus = { kind: "likely-approved", matched: quote, byAi: true };
