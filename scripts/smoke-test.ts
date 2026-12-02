@@ -38,6 +38,7 @@ const pages: [string, string][] = [
   ["costs: 2027 negotiated", "/drug/semaglutide?tab=costs"],
   ["rare disease card", "/drug/imiglucerase?condition=Gaucher+disease&tab=evidence"],
   ["ICD-10 code search", "/search?q=E28.2"],
+  ["expanded access: investigational", "/drug/venglustat?condition=Gaucher+disease&tab=cases"],
   ["specialists: radius", "/drug/metformin?condition=type+2+diabetes+mellitus&tab=specialists&zip=77030&radius=25"],
 ];
 
