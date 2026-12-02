@@ -18,7 +18,7 @@ jobs:
       - run: npm run build
       - name: Start server
         run: |
-          npm start -- -p 3000 > server.log 2>&1 &
+          VYNTHERA_TIMING=1 npm start -- -p 3000 > server.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:3000/ > /dev/null && break; sleep 1; done
       - name: Load every tab
         timeout-minutes: 40
@@ -29,4 +29,8 @@ jobs:
         run: node scripts/gold-check.ts http://localhost:3000
       - name: Server log
         if: always()
-        run: tail -100 server.log
+        run: |
+          echo "Slow data requests by host (count, then the slowest):"
+          grep '\[slow\]' server.log | awk '{print $2}' | sort | uniq -c | sort -rn || true
+          grep '\[slow\]' server.log | sort -t' ' -k6 -n -r | head -20 || true
+          tail -60 server.log

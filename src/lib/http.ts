@@ -70,6 +70,13 @@ interface RequestOptions {
   quiet?: boolean;
 }
 
+/** With VYNTHERA_TIMING=1, log requests that waited in the rate-limit queue or took more than 3 seconds. */
+function logTiming(host: string, waitedMs: number, tookMs: number, outcome: string): void {
+  if (process.env.VYNTHERA_TIMING === "1" && (waitedMs > 3000 || tookMs > 3000)) {
+    console.warn(`[slow] ${host} waited ${waitedMs} ms, took ${tookMs} ms, ${outcome}`);
+  }
+}
+
 async function request(source: string, url: string, init?: RequestInit, opts: RequestOptions = {}): Promise<Response> {
   if (isDemoMode()) {
     return demoResponse(url, init);
@@ -77,7 +84,9 @@ async function request(source: string, url: string, init?: RequestInit, opts: Re
   const host = new URL(url).hostname;
   if (hostIsDown(host)) throw new SourceError(source, "timed out");
   for (let attempt = 0; ; attempt++) {
+    const queued = Date.now();
     await waitForSlot(host);
+    const started = Date.now();
     let res: Response;
     try {
       res = await fetch(url, {
@@ -87,6 +96,7 @@ async function request(source: string, url: string, init?: RequestInit, opts: Re
       });
     } catch (err) {
       noteResult(host, false);
+      logTiming(host, started - queued, Date.now() - started, "failed");
       const reason = err instanceof Error && err.name === "TimeoutError" ? "timed out" : "could not be reached";
       throw new SourceError(source, reason);
     }
@@ -96,6 +106,7 @@ async function request(source: string, url: string, init?: RequestInit, opts: Re
       await new Promise((r) => setTimeout(r, Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 5) * 1000 : 800 * (attempt + 1)));
       continue;
     }
+    logTiming(host, started - queued, Date.now() - started, String(res.status));
     noteResult(host, res.status < 500);
     if (!res.ok && res.status !== 404 && !opts.quiet) {
       // Log the body (e.g. a GraphQL validation message) for debugging; the user sees a plain message.
