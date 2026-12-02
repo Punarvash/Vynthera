@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { demoLabel } from "../demo/responses";
+import { toDrugLabel } from "../sources/openfda";
+import { assessGrade } from "../grade";
+import { quoteFound, reportErrorUrl, sentenceWith, summaryClaims } from "../claims";
+import type { CostBundle } from "../costs";
+import type { EvidenceBundle } from "../evidence";
+import type { LabelStatus } from "../types";
+
+const label = toDrugLabel(demoLabel)!;
+const evidence = (labelStatus: LabelStatus, condition = "type 2 diabetes mellitus") =>
+  ({
+    drug: "metformin",
+    condition,
+    label,
+    labelStatus,
+    grade: assessGrade({ condition, counts: null, rated: [], conditionPhrases: [], directionsAssessed: false }),
+  }) as unknown as EvidenceBundle;
+const costs = {
+  meta: { importedAt: "2026-11-30", nadac: { title: "NADAC", url: "https://download.medicaid.gov/nadac.csv", asOf: "2026-11-25", rows: 1 } },
+  nadacAsOf: "2026-11-25",
+  partDYear: 2024,
+  generic: [
+    { description: "METFORMIN HCL 500 MG TABLET", perUnit: 0.02, unit: "EA", effectiveDate: "2026-11-25", brand: false, otc: false },
+    { description: "METFORMIN HCL 1000 MG TABLET", perUnit: 0.03, unit: "EA", effectiveDate: "2026-11-25", brand: false, otc: false },
+  ],
+  brand: [],
+  genericRange: { min: 0.02, max: 0.03, unit: "EA" },
+  brandRange: null,
+  partD: [{ brand: "Metformin HCl", generic: "Metformin HCl", avgPerClaim: 7.85 }],
+} as unknown as CostBundle;
+
+describe("quote checks", () => {
+  it("finds a quote regardless of case, spacing and punctuation", () => {
+    expect(quoteFound("Type 2  Diabetes Mellitus", "...adults with type 2 diabetes mellitus.")).toBe(true);
+    expect(quoteFound("type 1 diabetes", "adults with type 2 diabetes mellitus")).toBe(false);
+    expect(quoteFound(undefined, "text")).toBe(false);
+  });
+
+  it("returns the whole sentence around a phrase, keeping decimals", () => {
+    const text = "Take 0.5 mg daily. It is indicated for type 2 diabetes mellitus in adults. Other text.";
+    expect(sentenceWith(text, "type 2 diabetes")).toBe("It is indicated for type 2 diabetes mellitus in adults.");
+  });
+});
+
+describe("summary claims", () => {
+  it("records an approval with its label sentence, high confidence and a passed check", () => {
+    const claims = summaryClaims(evidence({ kind: "approved", matched: "type 2 diabetes mellitus" }), costs);
+    const approval = claims.find((c) => c.id === "approval")!;
+    expect(approval.confidence).toBe("high");
+    expect(approval.check).toBe("passed");
+    expect(approval.quote).toMatch(/type 2 diabetes mellitus/);
+    expect(approval.source.url).toBe(label.dailyMedUrl);
+  });
+
+  it("fails the check when an approval rests on text the label does not contain", () => {
+    const claims = summaryClaims(evidence({ kind: "approved", matched: "polycystic ovary syndrome" }, "polycystic ovary syndrome"), costs);
+    expect(claims.find((c) => c.id === "approval")!.check).toBe("failed");
+  });
+
+  it("marks AI-matched approvals as low confidence and off-label results as medium", () => {
+    const ai = summaryClaims(evidence({ kind: "likely-approved", matched: "made-up indication", byAi: true }), costs).find((c) => c.id === "approval")!;
+    expect(ai.confidence).toBe("low");
+    expect(ai.check).toBe("failed");
+    const off = summaryClaims(evidence({ kind: "off-label" }, "polycystic ovary syndrome"), costs).find((c) => c.id === "approval")!;
+    expect(off.confidence).toBe("medium");
+    expect(off.check).toBe("not-applicable");
+  });
+
+  it("checks the lowest generic price against the products and cites NADAC with its date", () => {
+    const cost = summaryClaims(evidence({ kind: "off-label" }), costs).find((c) => c.id === "cost-generic")!;
+    expect(cost.check).toBe("passed");
+    expect(cost.source.date).toBe("2026-11-25");
+    expect(cost.statement).toMatch(/\$0\.020/);
+  });
+
+  it("leaves out the approval claim when no condition is given", () => {
+    expect(summaryClaims(evidence({ kind: "no-condition" }), costs).some((c) => c.id === "approval")).toBe(false);
+  });
+});
+
+describe("error reports", () => {
+  it("opens a pre-filled public GitHub issue with the claim and no patient details", () => {
+    const url = new URL(reportErrorUrl({ topic: "FDA approval for this use", statement: "Off-label.", source: { name: "FDA label" } }, "metformin", "PCOS"));
+    expect(url.origin + url.pathname).toBe("https://github.com/Punarvash/Vynthera/issues/new");
+    expect(url.searchParams.get("title")).toBe("Possible error: FDA approval for this use, metformin for PCOS");
+    expect(url.searchParams.get("body")).toMatch(/do not include any patient information/);
+  });
+});

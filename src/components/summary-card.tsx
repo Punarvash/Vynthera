@@ -1,5 +1,7 @@
 import { AiBadge, GradePill, LabelStatusBadge } from "./badges";
 import { Card, SourceLink } from "./ui";
+import { ClaimsPanel } from "./claims-panel";
+import { summaryClaims } from "@/lib/claims";
 import { labelStatusText } from "@/lib/label-status";
 import { loadCosts, loadEvidence, loadOverview, loadSummary } from "@/lib/loaders";
 import { money, unitLabel } from "@/lib/costs";
@@ -90,6 +92,7 @@ export async function SummaryCard({ drug, condition }: { drug: string; condition
           <p className="text-[0.95rem] text-muted">{labelStatusText(evidence.labelStatus, evidence.drug, condition)}</p>
         </Tile>
       </div>
+      <ClaimsPanel claims={summaryClaims(evidence, costs)} drug={evidence.drug} condition={condition} />
     </Card>
   );
 }

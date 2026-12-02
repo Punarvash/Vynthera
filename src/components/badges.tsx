@@ -26,7 +26,16 @@ export function FundingBadge({ funding }: { funding: Funding }) {
   }
 }
 
+/** The badge carries the status as a data attribute so automated accuracy checks can read it. */
 export function LabelStatusBadge({ status }: { status: LabelStatus }) {
+  return (
+    <span data-label-status={status.kind} className="contents">
+      <LabelStatusInner status={status} />
+    </span>
+  );
+}
+
+function LabelStatusInner({ status }: { status: LabelStatus }) {
   switch (status.kind) {
     case "approved":
     case "likely-approved":

@@ -7,7 +7,7 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,6 +22,9 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:3000/ > /dev/null && break; sleep 1; done
       - name: Load every tab
         run: node scripts/smoke-test.ts http://localhost:3000
+      - name: Gold set accuracy (FDA approval status)
+        if: always()
+        run: node scripts/gold-check.ts http://localhost:3000
       - name: Server log
         if: always()
         run: tail -100 server.log
