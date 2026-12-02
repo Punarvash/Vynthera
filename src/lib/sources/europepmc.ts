@@ -96,12 +96,18 @@ export interface LiteratureProfile {
 }
 
 /** Publications per year and citation counts for the drug (and condition), in one request. */
-export async function literatureProfile(drugTerms: string[], condition: string | undefined): Promise<LiteratureProfile> {
+export async function literatureProfile(drugTerms: string[], condition: string | undefined): Promise<LiteratureProfile | null> {
   "use cache";
-  cacheLife("days");
   const query = profileQuery(drugTerms, condition);
   const url = `${BASE}?format=json&resultType=lite&pageSize=500&query=${encodeURIComponent(query)}`;
-  const data = await getJson<LiteResponse>(SOURCE, url, { timeoutMs: 15000 });
+  // A failure is returned as null rather than thrown: a cached function that throws here left the whole page
+  // waiting (seen with Next.js 16.4 when Europe PMC timed out). The null is kept only briefly.
+  const data = await getJson<LiteResponse>(SOURCE, url, { timeoutMs: 15000 }).catch(() => null);
+  if (!data) {
+    cacheLife("seconds");
+    return null;
+  }
+  cacheLife("days");
   const rows = data.resultList?.result ?? [];
   const byYear: Record<string, number> = {};
   const citations: Record<string, number> = {};
