@@ -1,10 +1,10 @@
 {
-  "importedAt": "2026-11-30",
+  "importedAt": "2026-12-07",
   "nadac": {
     "title": "NADAC (National Average Drug Acquisition Cost) 2026",
-    "url": "https://download.medicaid.gov/data/nadac-national-average-drug-acquisition-cost-11-25-2026.csv",
-    "asOf": "2026-11-25",
-    "rows": 5945
+    "url": "https://download.medicaid.gov/data/nadac-national-average-drug-acquisition-cost-12-02-2026.csv",
+    "asOf": "2026-12-02",
+    "rows": 5950
   },
   "prescribers": {
     "title": "Medicare Part D Prescribers - by Provider and Drug : 2024-12-01",
@@ -22,7 +22,7 @@
       2025,
       2026
     ],
-    "months": 23
+    "months": 24
   },
   "planCoverage": {
     "url": "https://data.cms.gov/sites/default/files/2026-09/903ba816-d276-4c17-9b5a-0224bbd4e949/2026_20260916.zip",
@@ -31,9 +31,9 @@
     "version": 2
   },
   "partB": {
-    "url": "https://www.cms.gov/files/zip/october-2026-medicare-part-b-payment-limit-files-final.zip",
-    "quarter": "October 1, 2026 through December 31, 2026",
-    "rows": 917
+    "url": "https://www.cms.gov/files/zip/january-2027-asp-drug-payment-limit-files-preliminary-file.zip",
+    "quarter": "January 1, 2027 through March 31, 2027",
+    "rows": 927
   },
   "partBSpending": {
     "url": "https://data.cms.gov/sites/default/files/2026-06/6616fc91-eb70-404c-9f27-1448e47a3a73/DSD_PTB_RY26_P06_V10_DYT24_HCPCS-%20260602.csv",
@@ -46,9 +46,9 @@
     "rows": 36
   },
   "va": {
-    "url": "https://department.va.gov/procurement-acquisition-and-logistics/wp-content/uploads/sites/56/2026/11/TPharmPrices-11-15-2026.xlsx",
-    "asOf": "2026-11-30",
-    "rows": 7911
+    "url": "https://department.va.gov/procurement-acquisition-and-logistics/wp-content/uploads/sites/56/2026/12/TPharmPrices-12-01-2026.xlsx",
+    "asOf": "2026-12-07",
+    "rows": 7803
   },
   "partBProviders": {
     "title": "Medicare Physician & Other Practitioners - by Provider and Service : 2024-12-01",
